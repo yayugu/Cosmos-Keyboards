@@ -26,8 +26,11 @@ import { Vector } from './modeling/transformation'
 
 export const DEFAULT_MWT_FACTOR = 0.8
 const MAX_WEB_THICKNESS = 5 // Maximum web thickness used for calculating the reinforced web. Very large web thicknesses cause things to go wacky.
+const XDA_KEYCAP_CLEARANCE = 18.15
+const MX_PUMPKIN_PCB_CLEARANCE = 19
 
 type WallShifts = Record<number, { direction: Vector; offset: number }>
+type ClearanceSize = { width: number; height: number }
 
 const shiftWallTop = (wall: WallCriticalPoints, direction: Vector, amount: number) => ({
   ...wall,
@@ -133,16 +136,80 @@ function calcThickness(thisTop: Trsf, thisThick: number, nextTop: Trsf, normal: 
   return Math.abs(ot * (pbt.y - pab.y) + pab.y * pbt.x) / Math.sqrt((ot - pbt.x) * (ot - pbt.x) + pbt.y * pbt.y)
 }
 
+function aspectSize(size: number, key: CuttleKey): ClearanceSize {
+  const aspect = key.aspect || 1
+  return {
+    width: size * Math.max(1, aspect),
+    height: size * Math.max(1, 1 / aspect),
+  }
+}
+
+function combineClearance(a: ClearanceSize | undefined, b: ClearanceSize | undefined): ClearanceSize | undefined {
+  if (!a) return b
+  if (!b) return a
+  return {
+    width: Math.max(a.width, b.width),
+    height: Math.max(a.height, b.height),
+  }
+}
+
+function socketClearanceSize(key: CuttleKey): ClearanceSize | undefined {
+  const size = socketSize(key)
+  if ('radiusX' in size) return undefined
+
+  const aspect = key.aspect || 1
+  return {
+    width: size[0] * Math.max(1, aspect),
+    height: size[1] * Math.max(1, 1 / aspect),
+  }
+}
+
+function xdaKeycapClearance(key: CuttleKey): ClearanceSize | undefined {
+  if (key.type === 'blank' || !('keycap' in key) || key.keycap?.profile !== 'xda') return undefined
+  return aspectSize(XDA_KEYCAP_CLEARANCE, key)
+}
+
+function pumpkinPcbClearance(key: CuttleKey): ClearanceSize | undefined {
+  if (key.type !== 'mx-pumpkin') return undefined
+  return {
+    width: MX_PUMPKIN_PCB_CLEARANCE,
+    height: MX_PUMPKIN_PCB_CLEARANCE,
+  }
+}
+
+function defaultKeycapClearance(key: CuttleKey): ClearanceSize {
+  return aspectSize(key.type.startsWith('choc') ? 17.5 : 18.5, key)
+}
+
+function clearanceOutset(key: CuttleKey, keyTrsf: Trsf, normal: Vector, target: ClearanceSize | undefined, clamp = true) {
+  if (!target) return 0
+
+  const socket = socketClearanceSize(key)
+  if (!socket) return 0
+
+  const xAxis = keyTrsf.axis(1, 0, 0).normalize()
+  const yAxis = keyTrsf.axis(0, 1, 0).normalize()
+  const useX = Math.abs(normal.dot(xAxis)) >= Math.abs(normal.dot(yAxis))
+  const targetSize = useX ? target.width : target.height
+  const socketSize = useX ? socket.width : socket.height
+  const outset = (targetSize - socketSize) / 2
+  return clamp ? Math.max(0, outset) : outset
+}
+
+export function webClearanceOutset(key: CuttleKey, keyTrsf: Trsf, normal: Vector, top: boolean) {
+  // This is an implicit flat web apron, not a change to the physical socket model.
+  const keycap = top ? xdaKeycapClearance(key) : undefined
+  const pcb = pumpkinPcbClearance(key)
+  return clearanceOutset(key, keyTrsf, normal, combineClearance(keycap, pcb))
+}
+
 /**
  * Calculate how much the key's edge will be offset outwards from the edge of the socket.
  * This allows the reinforcement, when set to the maximum, to clear nearby keycaps,
  * since the keycaps stick out from where the switch thing is
  */
-function maxReinfMargin(key: CuttleKey) {
-  const keyWidth = (key.type.startsWith('choc')) ? 17.5 : 18.5
-  const size = socketSize(key)
-  const socketWidth = 'radiusX' in size ? size.radiusX * 2 : size[0]
-  return (keyWidth - socketWidth) / 2 + 0.25
+function maxReinfMargin(key: CuttleKey, keyTrsf: Trsf, normal: Vector) {
+  return clearanceOutset(key, keyTrsf, normal, xdaKeycapClearance(key) ?? defaultKeycapClearance(key), false) + 0.25
 }
 /**
  * Returns the needed amount of offset to reinforce a keyhole's surface.
@@ -183,7 +250,7 @@ function reinforcementOffset(thisTop: Trsf, thisThick: number, nextTop: Trsf, ne
   let keyOffset = thickness
   // Only check when the next key is below this one and when key is facing in the right direction
   if (top && pbt.y < 0 && nextTop.origin().sub(nextTrsf.origin()).dot(normal) < 0) {
-    const margin = maxReinfMargin(nextKey)
+    const margin = maxReinfMargin(nextKey, nextTrsf, normal)
     const _nextKeycap = nextTop.origin().addScaledVector(normal, -margin).add(nextTop.axis(0, 0, switchInfo('mx-better').pressedHeight))
     const pkey = _nextKeycap.sub(_thisTop).applyMatrix3(rotation)
     keyOffset = pbt.x - pbt.y * (pkey.x - pbt.x) / (pkey.y - pbt.y)
@@ -267,6 +334,11 @@ function maxOffsetForWall(c: Cuttleform, walls: WallCriticalPoints[], i: number,
 }
 
 const OFFSET_THRESH = 0.1 // Offset must be at least this big to add it
+const CLEARANCE_OFFSET_THRESH = 1e-6
+
+function offsetThreshold(clearance: number) {
+  return clearance > 0 ? CLEARANCE_OFFSET_THRESH : OFFSET_THRESH
+}
 
 function angleAbout(v1: Vector, v2: Vector, about: Vector) {
   return Math.atan2(new Vector().crossVectors(v2, v1).dot(about), v1.dot(v2))
@@ -397,10 +469,12 @@ export function reinforceTriangles(
       const thisTriNorm = triangleNormTrsf(allPts[triangles[thisTri][0]], allPts[triangles[thisTri][1]], allPts[triangles[thisTri][2]], !top)
       const angle = Math.atan2(new Vector().crossVectors(binormal, thisTriNorm).dot(tangent), binormal.dot(thisTriNorm))
 
-      // Ensure angle is sufficiently large and that it's pointing the right way
-      // Because of the negations, the top will look the same as the bottom
-      if (Math.abs(angle) < 0.01) newThicknesses[thisTri].thickness = thickness[oPi1]
-      if (Math.abs(angle) < 0.01 || angle > 0) continue
+      // Ensure angle is sufficiently large.
+      // Because of the negations, the top will look the same as the bottom.
+      if (Math.abs(angle) < 0.01) {
+        newThicknesses[thisTri].thickness = thickness[oPi1]
+        continue
+      }
 
       // I like the look of un-thickned circles better.
       if (N > 4) {
@@ -410,6 +484,7 @@ export function reinforceTriangles(
 
       // Look at the triangles connected to the adjacent face. This determines, for two keys that are nearby, how the 2 are connected.
       const opposites = closestPts(originalPts, oPi1, oPi2, originalMap, normal, binormal)
+      const hasEdgeNeighbor = keyIdx[thisP] !== keyIdx[oPi1]
 
       const th = (x: number) => thickness[x]
       const f = c.webMinThicknessFactor ?? DEFAULT_MWT_FACTOR
@@ -418,8 +493,26 @@ export function reinforceTriangles(
       const oppPrevOk = opposites[0] >= 0 ? angleAbout(normal, originalPts[opposites[0]].origin().sub(originalPts[oPi1].origin()), tangent) > 0 : false
       const oppNextOk = opposites[1] >= 0 ? angleAbout(normal, originalPts[opposites[1]].origin().sub(originalPts[oPi2].origin()), tangent) > 0 : false
       // Calculate the offsets
-      let offsetPrev = oppPrevOk ? reinforcementOffset(originalPts[oPi1], th(oPi1), originalPts[opposites[0]], trsfs[opposites[0]], keys[opposites[0]], normal, binormal, f * th(pi1), top) : 0
-      let offsetNext = oppNextOk ? reinforcementOffset(originalPts[oPi2], th(oPi2), originalPts[opposites[1]], trsfs[opposites[1]], keys[opposites[1]], normal, binormal, f * th(pi2), top) : 0
+      // Structural reinforcement is only needed when this edge slopes downward.
+      // Clearance aprons are independent: either side of a sloped shared edge may
+      // need the flat socket-to-clearance strip for keycap or PCB fit.
+      let offsetPrev = angle < 0 && oppPrevOk
+        ? reinforcementOffset(originalPts[oPi1], th(oPi1), originalPts[opposites[0]], trsfs[opposites[0]], keys[opposites[0]], normal, binormal, f * th(pi1), top)
+        : 0
+      let offsetNext = angle < 0 && oppNextOk
+        ? reinforcementOffset(originalPts[oPi2], th(oPi2), originalPts[opposites[1]], trsfs[opposites[1]], keys[opposites[1]], normal, binormal, f * th(pi2), top)
+        : 0
+      const hasPrevNeighbor = oppPrevOk && keyIdx[opposites[0]] !== keyIdx[oPi1]
+      const hasNextNeighbor = oppNextOk && keyIdx[opposites[1]] !== keyIdx[oPi2]
+      let clearancePrev = hasPrevNeighbor ? webClearanceOutset(keys[oPi1], trsfs[oPi1], normal, top) : 0
+      let clearanceNext = hasNextNeighbor ? webClearanceOutset(keys[oPi2], trsfs[oPi2], normal, top) : 0
+      if (hasEdgeNeighbor) {
+        const clearance = webClearanceOutset(keys[oPi1], trsfs[oPi1], normal, top)
+        clearancePrev = Math.max(clearancePrev, clearance)
+        clearanceNext = Math.max(clearanceNext, clearance)
+      }
+      offsetPrev = Math.max(offsetPrev, clearancePrev)
+      offsetNext = Math.max(offsetNext, clearanceNext)
 
       // For 2D
       const tangent2 = allPts2D[pi2].origin().sub(allPts2D[pi1].origin())
@@ -429,7 +522,7 @@ export function reinforceTriangles(
       const wallPrev = boundary.indexOf(pi1)
       if (!top && wallPrev >= 0 && walls) offsetPrev = maxOffsetForWall(c, walls, wallPrev, offsetPrev, normal, worldZ, bottomZ)
 
-      if (offsetPrev > OFFSET_THRESH) {
+      if (offsetPrev > offsetThreshold(clearancePrev)) {
         // Add the new point
         const newPrevInd = polyInd[i1] = allPts.length
         allPts.push(allPts[pi1].clone())
@@ -466,7 +559,7 @@ export function reinforceTriangles(
       const wallNext = boundary.indexOf(pi2)
       if (!top && wallNext >= 0 && walls) offsetNext = maxOffsetForWall(c, walls, wallNext, offsetNext, normal, worldZ, bottomZ)
 
-      if (offsetNext > OFFSET_THRESH) {
+      if (offsetNext > offsetThreshold(clearanceNext)) {
         // Add the new point
         const newNextInd = polyInd[i2] = allPts.length
         allPts.push(allPts[pi2].clone())
