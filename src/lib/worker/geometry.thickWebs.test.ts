@@ -24,11 +24,12 @@ test('XDA keycaps reserve their physical 18.15mm footprint on the top web', () =
   expect(webClearanceOutset(k, origin, x, false)).toBe(0)
 })
 
-test('MX Pumpkin reserves the 19mm PCB footprint without changing socket size', () => {
+test('MX Pumpkin reserves the 19mm PCB width without changing socket size', () => {
   const k = key({ type: 'mx-pumpkin', variant: {} })
 
   expect(webClearanceOutset(k, origin, x, true)).toBeCloseTo(0.5)
-  expect(webClearanceOutset(k, origin, y, false)).toBeCloseTo(0.5)
+  expect(webClearanceOutset(k, origin, x, false)).toBeCloseTo(0.5)
+  expect(webClearanceOutset(k, origin, y, false)).toBe(0)
 })
 
 test('explicit key margins satisfy implicit clearance', () => {

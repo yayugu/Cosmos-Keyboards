@@ -30,7 +30,7 @@ const XDA_KEYCAP_CLEARANCE = 18.15
 const MX_PUMPKIN_PCB_CLEARANCE = 19
 
 type WallShifts = Record<number, { direction: Vector; offset: number }>
-type ClearanceSize = { width: number; height: number }
+type ClearanceSize = { width?: number; height?: number }
 
 const shiftWallTop = (wall: WallCriticalPoints, direction: Vector, amount: number) => ({
   ...wall,
@@ -147,9 +147,10 @@ function aspectSize(size: number, key: CuttleKey): ClearanceSize {
 function combineClearance(a: ClearanceSize | undefined, b: ClearanceSize | undefined): ClearanceSize | undefined {
   if (!a) return b
   if (!b) return a
+  const max = (x: number | undefined, y: number | undefined) => typeof x === 'undefined' ? y : typeof y === 'undefined' ? x : Math.max(x, y)
   return {
-    width: Math.max(a.width, b.width),
-    height: Math.max(a.height, b.height),
+    width: max(a.width, b.width),
+    height: max(a.height, b.height),
   }
 }
 
@@ -173,7 +174,6 @@ function pumpkinPcbClearance(key: CuttleKey): ClearanceSize | undefined {
   if (key.type !== 'mx-pumpkin') return undefined
   return {
     width: MX_PUMPKIN_PCB_CLEARANCE,
-    height: MX_PUMPKIN_PCB_CLEARANCE,
   }
 }
 
@@ -191,8 +191,10 @@ function clearanceOutset(key: CuttleKey, keyTrsf: Trsf, normal: Vector, target: 
   const yAxis = keyTrsf.axis(0, 1, 0).normalize()
   const useX = Math.abs(normal.dot(xAxis)) >= Math.abs(normal.dot(yAxis))
   const targetSize = useX ? target.width : target.height
-  const socketSize = useX ? socket.width : socket.height
-  const outset = (targetSize - socketSize) / 2
+  if (typeof targetSize === 'undefined') return 0
+  const socketDimension = useX ? socket.width : socket.height
+  if (typeof socketDimension === 'undefined') return 0
+  const outset = (targetSize - socketDimension) / 2
   return clamp ? Math.max(0, outset) : outset
 }
 
