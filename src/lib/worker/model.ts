@@ -865,21 +865,50 @@ function rectangleForUSB(c: Cuttleform) {
 //   },
 // }
 
-export function cutWithConnector(c: Cuttleform, wall: Solid, origin: Trsf) {
-  // if (!conn) return wall
-  // const pos = connectors[conn].positive(c)
-  // if (pos) return wall.cut(origin.transform(pos))
-  // return wall.cut(origin.transform(connectors[conn].negative(c)))
+/** The fused 2D outline of every connector opening, drawn in the connector's XZ plane. */
+function connectorSketch(c: Cuttleform): Drawing | null {
   const connectors = convertToMaybeCustomConnectors(c).map(conn => convertToCustomConnectors(c, conn))
-  if (connectors.length == 0) return wall
+  if (connectors.length == 0) return null
 
   const connectorSketches = connectors.map(k =>
     (k.width <= k.radius * 2 && k.height <= k.radius * 2 ? drawCircle(Math.min(k.width, k.height) / 2) : drawRoundedRectangle(k.width, k.height, k.radius))
       .translate(k.x, k.y)
   )
-  const fusedSketch = connectorSketches.reduce((a, b) => a.fuse(b))
+  return connectorSketches.reduce((a, b) => a.fuse(b))
+}
+
+export function cutWithConnector(c: Cuttleform, wall: Solid, origin: Trsf) {
+  // if (!conn) return wall
+  // const pos = connectors[conn].positive(c)
+  // if (pos) return wall.cut(origin.transform(pos))
+  // return wall.cut(origin.transform(connectors[conn].negative(c)))
+  const sketch = connectorSketch(c)
+  if (!sketch) return wall
+
   return wall.cut(origin.transform(
-    fusedSketch.sketchOnPlane('XZ').extrude(c.wallThickness * 10)
+    sketch.sketchOnPlane('XZ').extrude(c.wallThickness * 10)
+      .translate(0, c.wallThickness * 10, 0) as Solid,
+  ))
+}
+
+/**
+ * Carve the connector openings out of the board holder.
+ *
+ * The walls are cut separately by {@link cutWithConnector}, but the holder's own
+ * geometry — in particular the bridges that reach out to board-screw attachment
+ * points outside the holder bounds — can protrude across a connector opening and
+ * block it. Cutting the same connector profile through the holder keeps the
+ * opening clear regardless of where the attachment screws land.
+ */
+function cutHolderWithConnector(c: Cuttleform, holder: Solid, origin: Trsf): Solid {
+  const sketch = connectorSketch(c)
+  if (!sketch) return holder
+
+  // Use the same prism as the wall cut so that holder material sitting inside the
+  // connector opening is removed, without carving into the board structure that
+  // sits deeper in the case.
+  return holder.cut(origin.transform(
+    sketch.sketchOnPlane('XZ').extrude(c.wallThickness * 10)
       .translate(0, c.wallThickness * 10, 0) as Solid,
   ))
 }
@@ -1178,6 +1207,8 @@ export function boardHolder(c: Cuttleform, geo: Geometry): Solid {
       })),
     )
   }
+
+  bestShape = cutHolderWithConnector(c, bestShape, connOrigin)
 
   return bestShape
 }
