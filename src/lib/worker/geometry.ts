@@ -1034,6 +1034,37 @@ export function estimatedCenter(geometry: Geometry, wristRest = false): [number,
   return [(x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2]
 }
 
+/** Distance in the XY plane from point `pt` to the segment a–b. */
+function distToSegmentXY(pt: Vector, a: Vector, b: Vector) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  const len2 = dx * dx + dy * dy
+  let t = len2 == 0 ? 0 : ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / len2
+  t = Math.max(0, Math.min(1, t))
+  return Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy))
+}
+
+/**
+ * Penalty for placing a board screw where its head would conflict with a wall.
+ *
+ * The screw is mounted against one wall, a normal distance of `outerBottomRadius`
+ * away. Near a convex corner a *neighboring* wall can be closer than that, so the
+ * countersunk head pokes into it. Penalizing these positions pushes the screw
+ * along the wall to a spot with clearance (extending the holder bridge a little),
+ * rather than snapping it into the corner.
+ */
+function boardScrewWallPenalty(c: Cuttleform, walls: WallCriticalPoints[], biPts: Vector[], wallIdx: number) {
+  const pos = screwOrigin(c, wallIdx, walls)
+  let dMin = Infinity
+  for (let j = 0; j < biPts.length; j++) {
+    const d = distToSegmentXY(pos, biPts[j], biPts[(j + 1) % biPts.length])
+    if (d < dMin) dMin = d
+  }
+  // The mounting wall sits exactly `outerBottomRadius` away; require no other wall
+  // be closer (with a small tolerance for floating point).
+  const required = screwInsertDimensions(c).outerBottomRadius - 0.05
+  return dMin >= required ? 0 : 1000 * (required - dMin) ** 2
+}
+
 function findClosestWall(
   c: Cuttleform,
   walls: WallCriticalPoints[],
@@ -1047,6 +1078,7 @@ function findClosestWall(
   let bestError = Infinity
   let bestWall = 0
 
+  const biPts = walls.map(w => w.bi.origin())
   const insertDim = screwInsertDimensions(c)
   const insertHeight = insertDim.height + insertDim.outerTopRadius + 5
   walls.forEach((_, i) => {
@@ -1057,7 +1089,7 @@ function findClosestWall(
     const avgHeight = avgKi.dot(worldZ) - bottomZ
     if (avgHeight < insertHeight) return
 
-    const error = p(center)
+    const error = p(center) + boardScrewWallPenalty(c, walls, biPts, i + 0.5)
     if (error < bestError) {
       bestError = error
       bestWall = i + 0.5
@@ -1068,7 +1100,7 @@ function findClosestWall(
     for (let i = -9; i < 10; i++) {
       if (i == 0) continue
       const wall = (bestWall + (i / 10) + walls.length) % walls.length
-      const error = p(transform.apply(screwOrigin(c, wall, walls)))
+      const error = p(transform.apply(screwOrigin(c, wall, walls))) + boardScrewWallPenalty(c, walls, biPts, wall)
       if (error < bestError) {
         bestError = error
         bestWall = wall
