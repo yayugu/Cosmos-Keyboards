@@ -2,7 +2,6 @@ import type { TopoDS_Shell } from '$assets/replicad_single'
 import { BOARD_PROPERTIES, type BoardElement, boardElements, convertToCustomConnectors, holderOuterRadius, holderThickness, STOPPER_WIDTH } from '$lib/geometry/microcontrollers'
 import { SCREWS } from '$lib/geometry/screws'
 import { processPlate } from '@pro/art'
-import { wallBezier } from '@pro/rounded'
 import { makeStiltsPlate, makeStiltsPlateSimpleMesh, splitStiltsScrewInserts } from '@pro/stiltsModel'
 import { cast, CornerFinder, downcast, draw, drawCircle, Drawing, drawRoundedRectangle, Face, loft, type Point, type Sketch, Sketcher, Solid } from 'replicad'
 import type { TiltGeometry } from './cachedGeometry'
@@ -20,6 +19,7 @@ import {
   microControllerRectangles,
   type Patch,
   reinforceTriangles,
+  roundedSideWallPoints,
   screwInsertDimensions,
   splineApproxLen,
   splitSplinesByApproxLenThrice,
@@ -57,7 +57,7 @@ export async function keyHoles(c: Cuttleform, transforms: Trsf[]) {
 }
 
 export function normalWallSurfaces(c: Cuttleform, geo: Geometry, bottomZ: number, worldZ: Vector, offset: number) {
-  const walls = geo.allWallCriticalPoints(offset)
+  const walls = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), worldZ)
   const EXTRA_HEIGHT = 100
   return walls.map(w => {
     const surf = wallSurfacesOuter(c, w)
@@ -73,7 +73,7 @@ export function normalWallSurfaces(c: Cuttleform, geo: Geometry, bottomZ: number
 
 export function wallInnerSurfaces(c: Cuttleform, geo: Geometry, offset: number) {
   // const walls = allWallCriticalPoints(c, pts, trsfs, bottomZ, worldZ, offset)
-  const walls = geo.allWallCriticalPoints(offset)
+  const walls = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
   const EXTRA_HEIGHT = 100
   return walls.map(w => {
     const displacement = w.ti.axis(-offset, 0, 0)
@@ -296,7 +296,7 @@ export function webSolid(c: Cuttleform, geo: Geometry) {
 
 function plateSketch(c: Cuttleform, geo: PlateParams, offset = 0) {
   let sketch: BezierSketch
-  const wall = geo.allWallCriticalPoints(offset)
+  const wall = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
   const wallPt = (w: WallCriticalPoints) => {
     if (c.shell.type === 'basic' && c.shell.embedded) {
       return w.bi.pretranslated(-EMBEDDED_PLATE_TOL, 0, 0)
@@ -306,26 +306,12 @@ function plateSketch(c: Cuttleform, geo: PlateParams, offset = 0) {
 
   const planePtV = (v: Vector) => [v.dot(geo.worldX), v.dot(geo.worldY)] as [number, number]
   const planePt = (t: Trsf) => planePtV(t.origin())
-  if (c.rounded.side) {
-    let { boundary } = geo.solveTriangularization
-
-    const splines = boundarySplines(c, boundary, i => wallPt(wall[i]), wallBezier, wall, geo.worldZ, geo.bottomZ)
-    const sketcher = new BezierSketcher().movePointerTo(planePt(wallPt(wall[0])))
-    for (let i = 0; i < boundary.length; i++) {
-      const b0 = boundary[i]
-      const b1 = boundary[(i + 1) % boundary.length]
-      const spline = splines[b0][b1]
-      if (spline) sketcher.bezierCurveTo(planePt(spline[3]), [planePt(spline[1]), planePt(spline[2])])
-    }
-    sketch = sketcher.close()
-  } else {
-    const points = geo.allWallCriticalPoints(offset).map(w => planePt(wallPt(w)))
-    const sketcher = new BezierSketcher().movePointerTo(points[0])
-    for (let i = 1; i < points.length; i++) {
-      sketcher.lineTo(points[i])
-    }
-    sketch = sketcher.close()
+  const points = wall.map(w => planePt(wallPt(w)))
+  const sketcher = new BezierSketcher().movePointerTo(points[0])
+  for (let i = 1; i < points.length; i++) {
+    sketcher.lineTo(points[i])
   }
+  sketch = sketcher.close()
   return sketch
 }
 
@@ -477,25 +463,14 @@ export async function makeBottomestPlate(c: Cuttleform, geo: TiltGeometry) {
 }
 
 function wallBoundaryBeziers(c: Cuttleform, geo: PlateParams, pt: 'bo' | 'bi' = 'bo', offset = 0) {
-  const wall = geo.allWallCriticalPoints(offset)
+  const wall = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
   const beziers: Curve[] = []
 
-  if (c.rounded.side) {
-    let { boundary } = geo.solveTriangularization
-
-    const splines = boundarySplines(c, boundary, i => wall[i][pt], wallBezier, wall, geo.worldZ, geo.bottomZ)
-    for (let i = 0; i < boundary.length; i++) {
-      const b0 = boundary[i]
-      const b1 = boundary[(i + 1) % boundary.length]
-      beziers.push(splines[b0][b1])
-    }
-  } else {
-    const points = geo.allWallCriticalPoints(offset).map(w => w[pt])
-    let lastPt = points[points.length - 1]
-    for (let i = 0; i < points.length; i++) {
-      beziers.push(lineToCurve(lastPt, points[i]))
-      lastPt = points[i]
-    }
+  const points = wall.map(w => w[pt])
+  let lastPt = points[points.length - 1]
+  for (let i = 0; i < points.length; i++) {
+    beziers.push(lineToCurve(lastPt, points[i]))
+    lastPt = points[i]
   }
   return beziers
 }
@@ -922,7 +897,8 @@ function cutHolderWithConnector(c: Cuttleform, holder: Solid, origin: Trsf): Sol
 
 export function makeWalls(c: Cuttleform, wallPts: WallCriticalPoints[], worldZ: Vector, bottomZ: number) {
   const surface = new CompBezierSurface()
-  const patches = joinWalls(c, wallPts.map(w => wallSurfaces(c, w)), worldZ, bottomZ)
+  const roundedWallPts = roundedSideWallPoints(c, wallPts, worldZ)
+  const patches = joinWalls(c, roundedWallPts.map(w => wallSurfaces(c, w)), worldZ, bottomZ)
   patches.forEach(p => surface.addPatch(p))
   return surface
 }

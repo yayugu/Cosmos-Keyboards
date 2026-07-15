@@ -1,10 +1,4 @@
 import { boundingBox, boundingSize } from '$lib/loaders/geometry'
-import type { Cuttleform } from '$lib/worker/config'
-import type { WallCriticalPoints } from '$lib/worker/geometry'
-import type { Vector } from '$lib/worker/modeling/transformation'
-import type Trsf from '$lib/worker/modeling/transformation'
-// Stashed changes
-import { wallBezier } from '@pro/rounded'
 import * as THREE from 'three'
 
 export function rectangle(x: number, y: number, size = 1) {
@@ -61,33 +55,6 @@ export function drawLinedWall(wallPts: [number, number][], width = 0.2) {
     return shape
   })
 
-  return new THREE.ShapeGeometry(shapes)
-}
-
-function drawBezier(p0: [number, number], p1: [number, number], p2: [number, number], p3: [number, number], width = 0.2) {
-  const shape = new THREE.Shape()
-  let normal = [p0[1] - p3[1], p3[0] - p0[0]]
-  const len = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1])
-  normal = [normal[0] / len * width, normal[1] / len * width]
-  shape.moveTo(p0[0] + normal[0], p0[1] + normal[1])
-  // shape.lineTo(p3[0] + normal[0], p3[1] + normal[1])
-  shape.bezierCurveTo(p1[0] + normal[0], p1[1] + normal[1], p2[0] + normal[0], p2[1] + normal[1], p3[0] + normal[0], p3[1] + normal[1])
-  shape.lineTo(p3[0] - normal[0], p3[1] - normal[1])
-  shape.bezierCurveTo(p2[0] - normal[0], p2[1] - normal[1], p1[0] - normal[0], p1[1] - normal[1], p0[0] - normal[0], p0[1] - normal[1])
-  // shape.lineTo(p0[0] - normal[0], p0[1] - normal[1])
-  return shape
-}
-
-export function drawBezierWall(conf: Cuttleform, walls: Trsf[], wallCs: WallCriticalPoints[], worldZ: Vector, bottomZ: number, width = 0.2) {
-  const shapes = walls.map((a, i) => {
-    const b = walls[(i + 1) % walls.length]
-    const c = walls[(i + 2) % walls.length]
-    const d = walls[(i + 3) % walls.length]
-    const wb = wallCs[(i + 1) % walls.length]
-    const wc = wallCs[(i + 2) % walls.length]
-    const [p0, p1, p2, p3] = wallBezier(conf, a, b, c, d, wb, wc, worldZ, bottomZ).map(p => p.xy())
-    return drawBezier(p0, p1, p2, p3, width)
-  })
   return new THREE.ShapeGeometry(shapes)
 }
 

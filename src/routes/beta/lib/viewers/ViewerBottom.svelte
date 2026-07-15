@@ -9,9 +9,10 @@
     keyHolesTrsfs,
     possibleFootIndices,
     possibleScrewIndices,
+    roundedSideWallPoints,
     screwOrigin,
   } from '$lib/worker/geometry'
-  import { rectangle, drawWall, drawLinedWall, drawBezierWall, fullSizes } from './viewerHelpers'
+  import { rectangle, drawWall, drawLinedWall, fullSizes } from './viewerHelpers'
   import { localHolderBounds } from '$lib/geometry/microcontrollers'
 
   import { isRenderable, type ConfErrors } from '$lib/worker/check'
@@ -64,7 +65,7 @@
     console.log('hello')
 
     const pts = geo.allKeyCriticalPoints
-    const walls2 = geo.allWallCriticalPoints()
+    const walls2 = roundedSideWallPoints(config, geo.allWallCriticalPoints(), geo.worldZ)
     // const walls = allWallCriticalPoints(config, pts, false)
     //
     // geo.push(...walls.map(w => ({
@@ -84,15 +85,7 @@
     // const connOrigin = originForConnector(config, geo.allWallCriticalPoints(), innerSurfaces, geo.connectorIndex)
 
     geos.push({
-      geometry: config.rounded.side
-        ? drawBezierWall(
-            config,
-            walls2.map((w) => w.bi),
-            walls2,
-            geo.worldZ,
-            geo.bottomZ
-          )
-        : drawLinedWall(walls2.map((w) => w.bi.xy())),
+      geometry: drawLinedWall(walls2.map((w) => w.bi.xy())),
       material: new THREE.MeshBasicMaterial({ color: 0xeedd33 }),
     })
     // geo.push({
@@ -113,15 +106,7 @@
     // }))
 
     geos.push({
-      geometry: config.rounded.side
-        ? drawBezierWall(
-            config,
-            walls2.map((w) => w.bo),
-            walls2,
-            geo.worldZ,
-            geo.bottomZ
-          )
-        : drawLinedWall(walls2.map((w) => w.bo.xy())),
+      geometry: drawLinedWall(walls2.map((w) => w.bo.xy())),
       material: new THREE.MeshBasicMaterial({ color: 0xeedd33 }),
     })
 

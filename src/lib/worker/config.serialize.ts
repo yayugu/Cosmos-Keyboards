@@ -495,7 +495,9 @@ export function decodeConfigIdk(b64: string): CosmosKeyboard {
     ...decodeScrewFlags(keeb.screwFlags),
     rounded: {
       top: roundedFlags.top ? { horizontal: keebExtra.roundedTopHorizontal / 100, vertical: keebExtra.roundedTopVertical / 100 } : undefined,
-      side: roundedFlags.side ? { divisor: keebExtra.roundedSideDivisor / 10, concavity: keebExtra.roundedSideConcavity / 10 } : undefined,
+      // Reuse the legacy divisor field so existing links remain binary-compatible.
+      // Its value is now the corner radius in tenths of a millimeter.
+      side: roundedFlags.side ? { radius: keebExtra.roundedSideDivisor / 10 } : undefined,
     },
     // @ts-ignore
     curvature: decodeCurvature(keeb.curvature || {}),
@@ -716,8 +718,9 @@ export function encodeCosmosConfig(conf: CosmosKeyboard): Keyboard {
       connectorLeftIndex: Math.round(conf.connectorLeftIndex * 10),
       connectorRightIndex: Math.round(conf.connectorRightIndex * 10),
       screwIndices: conf.screwIndices.some(c => c >= 0) ? conf.screwIndices.map(i => Math.round(i * 10) + 10) : [],
-      roundedSideConcavity: conf.rounded.side ? Math.round(conf.rounded.side.concavity * 10) : undefined,
-      roundedSideDivisor: conf.rounded.side ? Math.round(conf.rounded.side.divisor * 10) : undefined,
+      roundedSideConcavity: undefined,
+      // Kept in the legacy field to avoid changing the serialized protobuf format.
+      roundedSideDivisor: conf.rounded.side ? Math.round(conf.rounded.side.radius * 10) : undefined,
       roundedTopHorizontal: conf.rounded.top ? Math.round(conf.rounded.top.horizontal * 100) : undefined,
       roundedTopVertical: conf.rounded.top ? Math.round(conf.rounded.top.vertical * 100) : undefined,
       webMinThicknessFactor: Math.round(conf.webMinThicknessFactor * 10),

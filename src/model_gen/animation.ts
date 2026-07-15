@@ -200,14 +200,14 @@ async function curvesVideo() {
   const time = 24 * 1
   conf.thumbCluster = { oneofKind: 'curvedThumb', curvedThumb: { thumbCount: 5 } }
 
-  const div = (t: number) => 3 + Math.pow(2 * (1 - t), 10)
+  const radius = (t: number) => 3 * t
 
   const frames: Frame[] = []
   for (let i = 0; i < time; i++) {
-    frames.push(renderPreset({ ...cuttleConf(conf), rounded: { side: { divisor: div(i / time) } } }))
+    frames.push(renderPreset({ ...cuttleConf(conf), rounded: { side: { radius: radius(i / time) } } }))
   }
   for (let i = 0; i < time; i++) {
-    frames.push(renderPreset({ ...cuttleConf(conf), rounded: { side: { divisor: div(1 - i / time) } } }))
+    frames.push(renderPreset({ ...cuttleConf(conf), rounded: { side: { radius: radius(1 - i / time) } } }))
   }
   // for (let i = 0; i < time; i++)
   //     frames.push(renderPreset({ ...cuttleConf(conf), rounded: { top: { horizontal: 5*(i+1)/time, vertical: 10*(i+1)/time } } }))

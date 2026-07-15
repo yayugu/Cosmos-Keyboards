@@ -1289,15 +1289,12 @@
       />
     </Field>
   {/if}
-  <Field name="Rounded Side" icon="round-side" pro>
-    <CheckboxOpt bind:value={$protoConfig.rounded.side} def={{ divisor: 3, concavity: 1.5 }} />
+  <Field name="Rounded Side" icon="round-side">
+    <CheckboxOpt bind:value={$protoConfig.rounded.side} def={{ radius: 3 }} />
   </Field>
   {#if !basic && $protoConfig.rounded.side}
-    <Field name="Rounded Divisor" pro help="Smaller numbers produce more rounded sides">
-      <DecimalInput bind:value={$protoConfig.rounded.side.divisor} />
-    </Field>
-    <Field name="Concavity" pro help="The amount by which the sides of the keyboard are bowed out">
-      <DecimalInput bind:value={$protoConfig.rounded.side.concavity} />
+    <Field name="Corner Radius" help="Radius of the side-wall corners in the bed plane">
+      <DecimalInput bind:value={$protoConfig.rounded.side.radius} units="mm" />
     </Field>
   {/if}
   {#if !basic}

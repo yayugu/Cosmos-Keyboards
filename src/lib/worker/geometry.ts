@@ -3,7 +3,7 @@ import { boardElements, holderBoundsOrigin, holderOuterRadius, holderThickness, 
 import { SCREWS } from '$lib/geometry/screws'
 import { partBottom, socketHeight, socketSize } from '$lib/geometry/socketsParts'
 import { switchInfo } from '$lib/geometry/switches'
-import { wallBezier, wallCurveRounded, wallSurfacesInnerRoundedTop, wallSurfacesOuterRoundedTop } from '@pro/rounded'
+import { wallSurfacesInnerRoundedTop, wallSurfacesOuterRoundedTop } from '@pro/rounded'
 import cdt2d from 'cdt2d'
 import findBoundary from 'simplicial-complex-boundary'
 import { ExtrudeGeometry, Matrix3, Shape, Triangle, type Vector3Tuple } from 'three'
@@ -55,6 +55,214 @@ export interface WallCriticalPoints {
   pt?: number
   nRoundNext: boolean
   nRoundPrev: boolean
+}
+
+const SIDE_OUTER_COMPONENTS = ['to', 'mo', 'bo'] as const
+const SIDE_INNER_COMPONENTS = ['mi', 'bi'] as const
+const SIDE_COMPONENTS = ['ti', 'to', 'mi', 'ki', 'mo', 'bi', 'bo'] as const
+const MAX_SIDE_FILLET_STEP = Math.PI / 8
+const SIDE_FILLET_EDGE_FRACTION = 0.45
+
+type SideComponent = typeof SIDE_COMPONENTS[number]
+type Point2 = [number, number]
+
+interface SidePlane {
+  x: Vector
+  y: Vector
+  z: Vector
+}
+
+interface SideCornerGeometry {
+  center: Point2
+  startAngle: number
+  sweep: number
+  incomingDistance: number
+  outgoingDistance: number
+  incomingRatio: number
+  outgoingRatio: number
+  maxRadius: number
+}
+
+function sidePlane(worldZ: Vector): SidePlane {
+  const z = worldZ.clone().normalize()
+  let x = new Vector(1, 0, 0).addScaledVector(z, -z.x)
+  if (x.lengthSq() < 1e-12) x = new Vector(0, 1, 0).addScaledVector(z, -z.y)
+  x.normalize()
+  return { x, y: new Vector().crossVectors(z, x).normalize(), z }
+}
+
+function sidePlanePoint(point: Vector, plane: SidePlane): Point2 {
+  return [point.dot(plane.x), point.dot(plane.y)]
+}
+
+function sideSignedArea(points: Point2[]) {
+  let area = 0
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]
+    const q = points[(i + 1) % points.length]
+    area += p[0] * q[1] - q[0] * p[1]
+  }
+  return area / 2
+}
+
+function sideCornerGeometry(points: Point2[], index: number, radius: number): SideCornerGeometry | null {
+  const prev = points[(index - 1 + points.length) % points.length]
+  const point = points[index]
+  const next = points[(index + 1) % points.length]
+  const incoming: Point2 = [prev[0] - point[0], prev[1] - point[1]]
+  const outgoing: Point2 = [next[0] - point[0], next[1] - point[1]]
+  const incomingLength = Math.hypot(...incoming)
+  const outgoingLength = Math.hypot(...outgoing)
+  if (incomingLength < 1e-6 || outgoingLength < 1e-6) return null
+
+  incoming[0] /= incomingLength
+  incoming[1] /= incomingLength
+  outgoing[0] /= outgoingLength
+  outgoing[1] /= outgoingLength
+  const cross = incoming[0] * outgoing[1] - incoming[1] * outgoing[0]
+  const dot = Math.max(-1, Math.min(1, incoming[0] * outgoing[0] + incoming[1] * outgoing[1]))
+  const angle = Math.acos(dot)
+  if (Math.abs(cross) < 1e-6 || angle < 1e-4 || Math.PI - angle < 1e-4) return null
+
+  const halfAngle = angle / 2
+  const tangent = Math.tan(halfAngle)
+  const sinHalf = Math.sin(halfAngle)
+  if (!Number.isFinite(tangent) || tangent <= 0 || sinHalf <= 0) return null
+
+  const incomingDistance = radius / tangent
+  const outgoingDistance = radius / tangent
+  const bisectorLength = Math.hypot(incoming[0] + outgoing[0], incoming[1] + outgoing[1])
+  if (bisectorLength < 1e-6) return null
+  const centerDistance = radius / sinHalf
+  const center: Point2 = [
+    point[0] + (incoming[0] + outgoing[0]) / bisectorLength * centerDistance,
+    point[1] + (incoming[1] + outgoing[1]) / bisectorLength * centerDistance,
+  ]
+  const start: Point2 = [point[0] + incoming[0] * incomingDistance, point[1] + incoming[1] * incomingDistance]
+  const end: Point2 = [point[0] + outgoing[0] * outgoingDistance, point[1] + outgoing[1] * outgoingDistance]
+  const startVector: Point2 = [start[0] - center[0], start[1] - center[1]]
+  const endVector: Point2 = [end[0] - center[0], end[1] - center[1]]
+
+  return {
+    center,
+    startAngle: Math.atan2(startVector[1], startVector[0]),
+    sweep: Math.atan2(
+      startVector[0] * endVector[1] - startVector[1] * endVector[0],
+      startVector[0] * endVector[0] + startVector[1] * endVector[1],
+    ),
+    incomingDistance,
+    outgoingDistance,
+    incomingRatio: incomingDistance / incomingLength,
+    outgoingRatio: outgoingDistance / outgoingLength,
+    maxRadius: SIDE_FILLET_EDGE_FRACTION * Math.min(incomingLength, outgoingLength) * tangent,
+  }
+}
+
+function sideSharpPoint(walls: WallCriticalPoints[], index: number, component: SideComponent, t: number, geometry: SideCornerGeometry) {
+  const prev = walls[(index - 1 + walls.length) % walls.length][component].origin()
+  const point = walls[index][component].origin()
+  const next = walls[(index + 1) % walls.length][component].origin()
+  const incoming = point.clone().lerp(prev, geometry.incomingRatio)
+  const outgoing = point.clone().lerp(next, geometry.outgoingRatio)
+  return t <= 0.5 ? incoming.lerp(point, t * 2) : point.clone().lerp(outgoing, (t - 0.5) * 2)
+}
+
+function sideMovedTransform(source: Trsf, target: Vector) {
+  return source.translated(target.sub(source.origin()).xyz())
+}
+
+/**
+ * Replace each side-wall corner with short, straight segments approximating a
+ * circular fillet in the bed plane. Convex corners retain the original inner
+ * boundary; concave corners fillet both boundaries with the same physical R.
+ * The socket/web boundary (ti/ki) remains on its original polygon.
+ */
+export function roundedSideWallPoints(c: Cuttleform, walls: WallCriticalPoints[], worldZ: Vector): WallCriticalPoints[] {
+  const requestedRadius = c.rounded.side?.radius ?? 0
+  if (!Number.isFinite(requestedRadius) || requestedRadius <= 1e-4 || walls.length < 3) return walls
+
+  const plane = sidePlane(worldZ)
+  const pointsByComponent = Object.fromEntries(SIDE_COMPONENTS.map(component => [
+    component,
+    walls.map(wall => sidePlanePoint(wall[component].origin(), plane)),
+  ])) as Record<SideComponent, Point2[]>
+  const outerPoints = pointsByComponent.bo
+  const area = sideSignedArea(outerPoints)
+  if (Math.abs(area) < 1e-6) return walls
+
+  return walls.flatMap((wall, index) => {
+    const prev = outerPoints[(index - 1 + walls.length) % walls.length]
+    const point = outerPoints[index]
+    const next = outerPoints[(index + 1) % walls.length]
+    const turn = (point[0] - prev[0]) * (next[1] - point[1]) - (point[1] - prev[1]) * (next[0] - point[0])
+    if (Math.abs(turn) < 1e-6) return [wall]
+    const convex = turn * area > 0
+    const roundedComponents: SideComponent[] = convex
+      ? [...SIDE_OUTER_COMPONENTS]
+      : [...SIDE_OUTER_COMPONENTS, ...SIDE_INNER_COMPONENTS]
+
+    const unitGeometries = roundedComponents.map(component => sideCornerGeometry(pointsByComponent[component], index, 1))
+    if (unitGeometries.some(geometry => !geometry)) return [wall]
+    let radius = Math.min(requestedRadius, ...unitGeometries.map(geometry => geometry!.maxRadius))
+    // A conservative guard against an outer convex fillet crossing the unchanged inner wall.
+    if (convex && Number.isFinite(c.wallThickness)) radius = Math.min(radius, Math.max(0, c.wallThickness))
+    if (radius <= 1e-4) return [wall]
+
+    const geometries = Object.fromEntries(SIDE_COMPONENTS.map(component => [
+      component,
+      sideCornerGeometry(pointsByComponent[component], index, radius),
+    ])) as Record<SideComponent, SideCornerGeometry | null>
+    if (roundedComponents.some(component => !geometries[component])) return [wall]
+
+    let segments = Math.max(
+      2,
+      Math.ceil(
+        Math.max(...roundedComponents.map(component => Math.abs(geometries[component]!.sweep))) / MAX_SIDE_FILLET_STEP - 1e-9,
+      ),
+    )
+    if (segments % 2) segments++
+
+    return Array.from({ length: segments + 1 }, (_, segment) => {
+      const t = segment / segments
+      const components = Object.fromEntries(SIDE_COMPONENTS.map(component => {
+        const geometry = geometries[component] ?? geometries.bo!
+        const sharp = sideSharpPoint(walls, index, component, t, geometry)
+        if (!roundedComponents.includes(component)) return [component, sideMovedTransform(wall[component], sharp)]
+
+        const angle = geometry.startAngle + geometry.sweep * t
+        const planar: Point2 = [
+          geometry.center[0] + radius * Math.cos(angle),
+          geometry.center[1] + radius * Math.sin(angle),
+        ]
+        const target = plane.x.clone().multiplyScalar(planar[0])
+          .addScaledVector(plane.y, planar[1])
+          .addScaledVector(plane.z, sharp.dot(plane.z))
+        return [component, sideMovedTransform(wall[component], target)]
+      })) as Record<SideComponent, Trsf>
+
+      const sharpOptional = (component: 'si' | 'sm') => {
+        if (!wall[component]) return undefined
+        const geometry = geometries.bo!
+        const prevOptional = walls[(index - 1 + walls.length) % walls.length][component]
+        const nextOptional = walls[(index + 1) % walls.length][component]
+        if (!prevOptional || !nextOptional) return wall[component]
+        const pointOptional = wall[component]!.origin()
+        const incoming = pointOptional.clone().lerp(prevOptional.origin(), geometry.incomingRatio)
+        const outgoing = pointOptional.clone().lerp(nextOptional.origin(), geometry.outgoingRatio)
+        const target = t <= 0.5 ? incoming.lerp(pointOptional, t * 2) : pointOptional.clone().lerp(outgoing, (t - 0.5) * 2)
+        return sideMovedTransform(wall[component]!, target)
+      }
+
+      return {
+        ...wall,
+        ...components,
+        si: sharpOptional('si'),
+        sm: sharpOptional('sm'),
+        nRoundNext: true,
+        nRoundPrev: true,
+      }
+    })
+  })
 }
 
 export const webThickness = (c: Cuttleform, key: CuttleKey) => {
@@ -168,10 +376,6 @@ function p(v: any) {
   return [v.X(), v.Y(), v.Z()]
 }
 
-function xyAngle(a: Vector, b: Vector) {
-  return Math.abs(a.x * b.x + a.y * b.y)
-}
-
 /** Find the normal of a triangle. */
 export function triangleNorm(a: Vector, b: Vector, c: Vector, reverse = false) {
   const u = b.clone().sub(a)
@@ -182,13 +386,6 @@ export function triangleNorm(a: Vector, b: Vector, c: Vector, reverse = false) {
 }
 export function triangleNormTrsf(a: Trsf, b: Trsf, c: Trsf, reverse = false) {
   return triangleNorm(a.origin(), b.origin(), c.origin(), reverse)
-}
-
-function offsetScale(c: Cuttleform, bisector: Trsf, pt: Trsf) {
-  if (!c.rounded.side) return 1
-  const axis = bisector.axis(1, 0, 0)
-
-  return Math.max(xyAngle(axis, pt.axis(1, 0, 0)), xyAngle(axis, pt.axis(0, 1, 0)))
 }
 
 export function wallCriticalPoints(
@@ -243,8 +440,7 @@ export function wallCriticalPoints(
   }
 
   const bisect = offsetBisector(prevPt.trsf, pt.trsf, nextPt.trsf, thickness, z)
-  const mul = offsetScale(c, bisect, pt.trsf)
-  const xOut = wallXYOffset(c) * mul
+  const xOut = wallXYOffset(c)
   const zOut = height ? height : wallZOffset(c)
 
   const ti = bisect
@@ -350,8 +546,7 @@ export function blockWallCriticalPoints(
   if (c.wallShrouding) z = pt.trsf.axis(0, 0, 1)
 
   const bisect = offsetBisector(prevPt.trsf, pt.trsf, nextPt.trsf, thickness, z)
-  const mul = offsetScale(c, bisect, pt.trsf)
-  const xOut = wallXYOffset(c) * mul
+  const xOut = wallXYOffset(c)
   const zOut = wallZOffset(c)
 
   const ti = bisect
@@ -451,8 +646,7 @@ export function oldblockWallCriticalPoints(
   if (c.wallShrouding) z = pt.trsf.axis(0, 0, 1)
 
   const bisect = offsetBisector(prevPt.trsf, pt.trsf, nextPt.trsf, thickness, z)
-  const mul = offsetScale(c, bisect, pt.trsf)
-  const xOut = wallXYOffset(c) * mul
+  const xOut = wallXYOffset(c)
   const zOut = wallZOffset(c)
 
   const ti = bisect
@@ -705,10 +899,6 @@ export function originForConnector(c: Cuttleform, initwalls: WallCriticalPoints[
   return new Trsf().translate(pos.xyz()).premultiply(transformation)
 }
 
-function cubicBezier(t: number, a: number, b: number, c: number, d: number) {
-  return (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d
-}
-
 /** Find the extrema points (first derivative = 0) on a cubic bezier curve.
  * We know that these points are either minima or maxima on the curve.
  */
@@ -732,20 +922,7 @@ function bezierExtrema(k: number[]) {
 
 function minWallY(conf: Cuttleform, walls: WallCriticalPoints[], beginning: number) {
   const end = (beginning + 1) % walls.length
-  if (conf.rounded.side) {
-    const pre = (beginning - 1 + walls.length) % walls.length
-    const post = (end + 1) % walls.length
-    const bezier = wallBezier(conf, walls[pre].bi, walls[beginning].bi, walls[end].bi, walls[post].bi, walls[beginning], walls[end], new Vector(0, 0, 1), -Infinity)
-    const bezierPnts = bezier.map(b => b.origin().y) as [number, number, number, number]
-    // To find the minimum y, take the first derivative of the cubic bezier curve formula = 0.
-    // This gives t in the bezier curve formula.
-    // It's a quadratic equation, so there are 2 solutions with form (b += Q)/denominator.
-    const ys = bezierExtrema(bezierPnts).map(t => cubicBezier(t, ...bezierPnts))
-    // Also check the start and end points. The derivative won't capture these possible extrema.
-    return Math.min(walls[beginning].bi.origin().y, walls[end].bi.origin().y, ...ys)
-  } else {
-    return Math.min(walls[beginning].bi.origin().y, walls[end].bi.origin().y)
-  }
+  return Math.min(walls[beginning].bi.origin().y, walls[end].bi.origin().y)
 }
 
 export function minWallYAlongVector(c: Cuttleform, surfaces: Line[][], idx: number, v: Vector) {
@@ -952,8 +1129,6 @@ export function solveTriangularization(c: Cuttleform, pts2D: CriticalPoints[], p
       return true
     })
   }
-  const lengthThresh = c.rounded.side ? 40 : undefined
-  const concavity = c.rounded.side?.concavity ?? 1.5
   if (opts.boundary) {
     // Special case: since the boundary is already fixed,
     // we can filter triangles inside the boundary using the knowledge that
@@ -977,7 +1152,7 @@ export function solveTriangularization(c: Cuttleform, pts2D: CriticalPoints[], p
       innerBoundary: boundaryPts,
     }
   }
-  let { boundary, triangles } = concaveman(c, allTrsfs, allPts, allTris, bnd, bottomZ, worldZ, opts.noBadWalls, concavity, lengthThresh, opts.noCut, opts.bottomPts2D)
+  let { boundary, triangles } = concaveman(c, allTrsfs, allPts, allTris, bnd, bottomZ, worldZ, opts.noBadWalls, 1.5, undefined, opts.noCut, opts.bottomPts2D)
   const innerBoundary: number[] = [...boundary]
   triangles = triangles.filter(([a, b, c]) => {
     // @ts-ignore
@@ -1918,7 +2093,6 @@ export function wallSurfaces(c: Cuttleform, wall: WallCriticalPoints) {
 }
 
 export function wallCurve(conf: Cuttleform, a: Trsf, b: Trsf, c: Trsf, d: Trsf, wb: WallCriticalPoints, wc: WallCriticalPoints, worldZ: Vector, bottomZ: number) {
-  if (conf.rounded.side) return wallCurveRounded(conf, a, b, c, d, wb, wc, worldZ, bottomZ)
   return lineToCurve(b, c)
 }
 
