@@ -1,3 +1,4 @@
+import { BOARD_HOLDER_ASSEMBLY_LIFT } from '$lib/geometry/microcontrollers'
 import { Memoize } from 'typescript-memoize'
 import type { BasicShell, BlockShell, Cuttleform, SpecificCuttleform, TiltShell } from './config'
 import {
@@ -114,6 +115,11 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
   get screwPositions() {
     return this.boardIndicesThatAreScrewsToo.map(i => this.boardPositions[i]).concat(this.justScrewPositions)
   }
+  @Memoize()
+  get casePlateScrewPositions() {
+    // The plate holes stay on the plate even though the holder-side mounts move up.
+    return this.boardIndicesThatAreScrewsToo.map(i => this.boardPlatePositions[i]).concat(this.justScrewPositions)
+  }
   protected selectedBoardIndices = ['topLeft', 'topRight', 'bottomLeft']
   @Memoize()
   get boardIndices() {
@@ -124,8 +130,17 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
     return this.c.microcontroller ? ['topLeft'] : []
   }
   @Memoize()
-  get boardPositions() {
+  get boardPlatePositions() {
     return positionsImplMap(this.c, this.allWallCriticalPoints(), this.worldZ, this.boardIndices as any)
+  }
+  @Memoize()
+  get boardPositions() {
+    return Object.fromEntries(
+      Object.entries(this.boardPlatePositions).map(([name, position]) => [
+        name,
+        position.translated(this.worldZ, BOARD_HOLDER_ASSEMBLY_LIFT),
+      ]),
+    )
   }
 
   @Memoize()
@@ -158,7 +173,8 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
     if (!this.c.microcontroller && !this.c.connector) return null
     const wall = this.c.connectorIndex < 0 ? this.autoConnectorIndex : this.c.connectorIndex
     const innerSurfaces = this.allWallCriticalPoints().map(w => wallSurfacesInner(this.c, w))
-    return originForConnector(this.c, this.allWallCriticalPoints(), innerSurfaces, wall)
+    const origin = originForConnector(this.c, this.allWallCriticalPoints(), innerSurfaces, wall)
+    return this.c.microcontroller ? origin.translated(this.worldZ, BOARD_HOLDER_ASSEMBLY_LIFT) : origin
   }
 
   @Memoize()

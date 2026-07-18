@@ -1,5 +1,14 @@
 import type { TopoDS_Shell } from '$assets/replicad_single'
-import { BOARD_PROPERTIES, type BoardElement, boardElements, convertToCustomConnectors, holderOuterRadius, holderThickness, STOPPER_WIDTH } from '$lib/geometry/microcontrollers'
+import {
+  BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
+  BOARD_PROPERTIES,
+  type BoardElement,
+  boardElements,
+  convertToCustomConnectors,
+  holderOuterRadius,
+  holderThickness,
+  STOPPER_WIDTH,
+} from '$lib/geometry/microcontrollers'
 import { SCREWS } from '$lib/geometry/screws'
 import { processPlate } from '@pro/art'
 import { makeStiltsPlate, makeStiltsPlateSimpleMesh, splitStiltsScrewInserts } from '@pro/stiltsModel'
@@ -45,7 +54,6 @@ const ACCENT_WIDTH = 0.8
 export const WR_TOLERANCE = 0.25
 const ACCENT_TOLERANCE = 0.05
 const BOARD_TOLERANCE_XY = 0.5
-const BOARD_TOLERANCE_Z = 0.1
 const BOARD_COMPONENT_TOL = 0.1 // Added to sides of cutouts on board holder
 const TILT_PARTS_SEPARATION = 0.05 // How far apart the two components of tilts plate should be
 
@@ -432,7 +440,7 @@ export function makePlateMesh(c: Cuttleform, geo: Geometry, cut = false, inserts
 }
 
 export function makePlate(c: Cuttleform, geo: Geometry, cut = false, inserts = false): Plate {
-  const positions = [...geo.screwPositions]
+  const positions = [...geo.casePlateScrewPositions]
   if (c.shell.type == 'stilts') {
     return makeStiltsPlate(c, geo, cut)
   }
@@ -967,7 +975,7 @@ function addRails(c: Cuttleform, solid: Solid, element: BoardElement): Solid {
     offset: new Vector(
       element.offset.x + element.size.x / 2 + element.rails.width / 2 + BOARD_COMPONENT_TOL / 2,
       element.offset.y - STOPPER_WIDTH,
-      BOARD_TOLERANCE_Z,
+      BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
     ),
     size: new Vector(element.rails.width - BOARD_COMPONENT_TOL, element.size.y, element.size.z + element.offset.z),
   }))
@@ -975,7 +983,7 @@ function addRails(c: Cuttleform, solid: Solid, element: BoardElement): Solid {
     offset: new Vector(
       element.offset.x - element.size.x / 2 - element.rails.width / 2 - BOARD_COMPONENT_TOL / 2,
       element.offset.y - STOPPER_WIDTH,
-      BOARD_TOLERANCE_Z,
+      BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
     ),
     size: new Vector(element.rails.width - BOARD_COMPONENT_TOL, element.size.y, element.size.z + element.offset.z),
   }))
@@ -983,7 +991,7 @@ function addRails(c: Cuttleform, solid: Solid, element: BoardElement): Solid {
   // Add backstop
   if (typeof element.rails.backstopHeight !== 'undefined') {
     solid = solid.fuse(boardBoxBox({
-      offset: new Vector(element.offset.x, element.offset.y - element.size.y, BOARD_TOLERANCE_Z),
+      offset: new Vector(element.offset.x, element.offset.y - element.size.y, BOARD_HOLDER_LOCAL_BOTTOM_OFFSET),
       size: new Vector(element.size.x + BOARD_COMPONENT_TOL * 2, STOPPER_WIDTH, element.size.z + element.offset.z + element.rails.backstopHeight),
     }))
   }
@@ -1096,9 +1104,9 @@ export function boardHolder(c: Cuttleform, geo: Geometry): Solid {
     rect = rect.cut(drawCircle(SCREWS[c.screwSize].plateDiameter / 2).translate(boardPos.topLeft.xy()))
   }
 
-  // The solid should be BOARD_TOLERANCE_Z off the floor + top.
-  let solid = rect.sketchOnPlane('XY').extrude(offset - BOARD_TOLERANCE_Z)
-    .translateZ(BOARD_TOLERANCE_Z) as Solid
+  // The remaining clearance is added by lifting the complete holder assembly.
+  let solid = rect.sketchOnPlane('XY').extrude(offset - BOARD_HOLDER_LOCAL_BOTTOM_OFFSET)
+    .translateZ(BOARD_HOLDER_LOCAL_BOTTOM_OFFSET) as Solid
   const solidWallSurface = wallInnerSolidSurface(c, geo, BOARD_TOLERANCE_XY)
 
   // Countersink the holes
@@ -1177,7 +1185,7 @@ export function boardHolder(c: Cuttleform, geo: Geometry): Solid {
         offset: new Vector(
           c.flipConnectors ? -notch.origin.x : notch.origin.x,
           notch.origin.y + notch.height / 2,
-          BOARD_TOLERANCE_Z,
+          BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
         ),
         size: new Vector(notch.width, notch.height, elements[0].size.z + elements[0].offset.z),
       })),

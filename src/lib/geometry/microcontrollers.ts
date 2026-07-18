@@ -11,6 +11,18 @@ const RAIL_WIDTH = 1.5 // Size of rails to add around the board
 const RAIL_RADIUS = 0.75 // How far in the rails stick
 const BACKSTOP_HEIGHT = 0.5 // How much extra backstop height to add
 
+/** Final vertical gap between the bottom plate and the installed holder. */
+export const BOARD_HOLDER_BOTTOM_CLEARANCE = 0.3 // mm
+
+/** Existing offset built into the holder model to keep it off the plate. */
+export const BOARD_HOLDER_LOCAL_BOTTOM_OFFSET = 0.1 // mm
+
+/**
+ * Raise the holder, connector opening, and case-side screw mounts together so
+ * the installed gap reaches {@link BOARD_HOLDER_BOTTOM_CLEARANCE}.
+ */
+export const BOARD_HOLDER_ASSEMBLY_LIFT = BOARD_HOLDER_BOTTOM_CLEARANCE - BOARD_HOLDER_LOCAL_BOTTOM_OFFSET
+
 const IN = 25.4 // in to mm
 
 export const MICROCONTROLLER_SIZES = ['Cosmos', 'Small', 'Medium', 'Large'] as const

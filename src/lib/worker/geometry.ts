@@ -1,5 +1,5 @@
 import { keyInfo } from '$lib/geometry/keycaps'
-import { boardElements, holderBoundsOrigin, holderOuterRadius, holderThickness, localHolderBounds } from '$lib/geometry/microcontrollers'
+import { BOARD_HOLDER_LOCAL_BOTTOM_OFFSET, boardElements, holderBoundsOrigin, holderOuterRadius, holderThickness, localHolderBounds } from '$lib/geometry/microcontrollers'
 import { SCREWS } from '$lib/geometry/screws'
 import { partBottom, socketHeight, socketSize } from '$lib/geometry/socketsParts'
 import { switchInfo } from '$lib/geometry/switches'
@@ -32,7 +32,6 @@ export const wallZOffset = (c: Cuttleform) => {
 }
 
 export const BOARD_HOLDER_OFFSET = 0.02
-const BOARD_TOLERANCE_Z = 0.1
 
 export const DEFAULT_FOOT_DIAM = 10
 export const FOOT_INSET = 6 // How far feet are placed from outer wall
@@ -2381,7 +2380,7 @@ export function microcontrollerBottomBox(c: Cuttleform, connOrigin: Trsf, boardP
   const boardElems = boardElements(c, false)
 
   const ucPoints = microControllerRectangles(c, connOrigin, boardPositions).map(([minX, maxX, minY, maxY], i) => {
-    const offsetZ = -BOARD_TOLERANCE_Z // some extra margin between bottom + board holder
+    const offsetZ = -BOARD_HOLDER_LOCAL_BOTTOM_OFFSET // Local margin below the raised holder
     const offsetY = i == 0 ? 50 : 0
     return [
       new Vector(minX, minY, offsetZ),
