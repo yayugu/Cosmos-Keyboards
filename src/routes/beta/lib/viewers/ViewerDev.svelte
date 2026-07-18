@@ -1,6 +1,14 @@
 <script lang="ts">
   import Checkbox from '$lib/presentation/Checkbox.svelte'
-  import { debugViewport, showTiming, showKeyInts, showGizmo, protoConfig, noStitch } from '$lib/store'
+  import {
+    debugViewport,
+    showTiming,
+    showKeyInts,
+    showPartBottom,
+    showGizmo,
+    protoConfig,
+    noStitch,
+  } from '$lib/store'
   import { stringifyCluster, type CosmosCluster } from '$lib/worker/config.cosmos'
   import { encodeCosmosCluster } from '$lib/worker/config.serialize'
   import { capitalize } from '$lib/worker/util'
@@ -29,6 +37,9 @@
   </label> -->
   <label class="flex items-center my-2">
     <Checkbox basic bind:value={$showKeyInts} /> Show Key Intersection Geometry
+  </label>
+  <label class="flex items-center my-2">
+    <Checkbox basic bind:value={$showPartBottom} /> Show Part Bottom Bounding Boxes
   </label>
   <label class="flex items-center my-2">
     <Checkbox basic bind:value={$showGizmo} /> Show Orientation Gizmo

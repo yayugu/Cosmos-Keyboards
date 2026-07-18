@@ -26,6 +26,7 @@
     enableUndo,
     showGrid,
     showHelp,
+    showPartBottom,
   } from '$lib/store'
   import HandModel from '$lib/3d/HandModel.svelte'
   import { type Finger, FINGERS, type Joints, SolvedHand } from '../hand'
@@ -107,7 +108,7 @@
   import { TupleStore, TupleMux } from '../editor/tuple'
   import DecimalInputInherit from '../editor/DecimalInputInherit.svelte'
   import SelectInherit from '$lib/presentation/SelectInherit.svelte'
-  import { encodeVariant, PART_INFO, sortedCategories } from '$lib/geometry/socketsParts'
+  import { encodeVariant, partBottom, PART_INFO, sortedCategories } from '$lib/geometry/socketsParts'
   import AngleInput from '../editor/AngleInput.svelte'
   import AngleInputInherit from '../editor/AngleInputInherit.svelte'
   import { browser } from '$app/environment'
@@ -117,6 +118,7 @@
   import SelectThingy from '../editor/SelectThingy.svelte'
   import SelectPartInner from '../editor/SelectPartInner.svelte'
   import { writable } from 'svelte/store'
+  import PartBottomBoundingBox from './PartBottomBoundingBox.svelte'
 
   export let darkMode: boolean
   export let showSupports = false
@@ -1601,6 +1603,15 @@
           reachability={kbd != 'left' ? reachabilityArr : undefined}
           side={kbd}
         />
+        {#if $showPartBottom}
+          {#each geo.c.keys as key, i}
+            <GroupMatrix matrix={geo.keyHolesTrsfs[i].Matrix4()}>
+              {#each partBottom(key) as points}
+                <PartBottomBoundingBox {points} />
+              {/each}
+            </GroupMatrix>
+          {/each}
+        {/if}
         {#if flags.intersection}
           {#each componentBoxes(geo.c, geo) as box}
             <T.Mesh geometry={componentGeometry(box)}>
