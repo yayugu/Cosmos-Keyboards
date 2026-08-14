@@ -1,3 +1,4 @@
+import { embeddedCaseMountOffset, embeddedPlateTopOffset, hasEmbeddedPlate } from '$lib/geometry/bottomPlate'
 import { BOARD_HOLDER_ASSEMBLY_LIFT } from '$lib/geometry/microcontrollers'
 import { Memoize } from 'typescript-memoize'
 import type { BasicShell, BlockShell, Cuttleform, SpecificCuttleform, TiltShell } from './config'
@@ -108,8 +109,13 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
     return this.boardIndicesThatAreScrewsToo.map((i) => this.boardIndices[i as keyof LabeledBoardInd]!).concat(this.justScrewIndices)
   }
   @Memoize()
-  get justScrewPositions() {
+  get justPlateScrewPositions() {
     return positionsImpl(this.c, this.allWallCriticalPoints(), this.worldZ, this.justScrewIndices)
+  }
+  @Memoize()
+  get justScrewPositions() {
+    const offset = embeddedCaseMountOffset(this.c)
+    return this.justPlateScrewPositions.map(position => position.translated(this.worldZ, offset))
   }
   @Memoize()
   get screwPositions() {
@@ -117,8 +123,12 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
   }
   @Memoize()
   get casePlateScrewPositions() {
-    // The plate holes stay on the plate even though the holder-side mounts move up.
-    return this.boardIndicesThatAreScrewsToo.map(i => this.boardPlatePositions[i]).concat(this.justScrewPositions)
+    // Plate holes follow the embedded plate; case-side mounts include an extra
+    // assembly clearance and are exposed separately through screwPositions.
+    const offset = embeddedPlateTopOffset(this.c)
+    return this.boardIndicesThatAreScrewsToo.map(i => this.boardPlatePositions[i])
+      .concat(this.justPlateScrewPositions)
+      .map(position => position.translated(this.worldZ, offset))
   }
   protected selectedBoardIndices = ['topLeft', 'topRight', 'bottomLeft']
   @Memoize()
@@ -135,10 +145,11 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
   }
   @Memoize()
   get boardPositions() {
+    const offset = BOARD_HOLDER_ASSEMBLY_LIFT + embeddedPlateTopOffset(this.c)
     return Object.fromEntries(
       Object.entries(this.boardPlatePositions).map(([name, position]) => [
         name,
-        position.translated(this.worldZ, BOARD_HOLDER_ASSEMBLY_LIFT),
+        position.translated(this.worldZ, offset),
       ]),
     )
   }
@@ -174,7 +185,8 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
     const wall = this.c.connectorIndex < 0 ? this.autoConnectorIndex : this.c.connectorIndex
     const innerSurfaces = this.allWallCriticalPoints().map(w => wallSurfacesInner(this.c, w))
     const origin = originForConnector(this.c, this.allWallCriticalPoints(), innerSurfaces, wall)
-    return this.c.microcontroller ? origin.translated(this.worldZ, BOARD_HOLDER_ASSEMBLY_LIFT) : origin
+    const offset = this.c.microcontroller ? BOARD_HOLDER_ASSEMBLY_LIFT + embeddedPlateTopOffset(this.c) : 0
+    return origin.translated(this.worldZ, offset)
   }
 
   @Memoize()
@@ -191,7 +203,7 @@ export class BaseGeometry<C extends Cuttleform = SpecificCuttleform<BasicShell>>
     return this.c.bottomZ ?? -additionalHeight(this.c, new Trsf())
   }
   get floorZ() {
-    return this.bottomZ - this.c.plateThickness
+    return hasEmbeddedPlate(this.c) ? this.bottomZ : this.bottomZ - this.c.plateThickness
   }
   @Memoize()
   get bottomX() {

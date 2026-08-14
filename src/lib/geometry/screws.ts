@@ -1,5 +1,6 @@
 import type { Cuttleform } from '$lib/worker/config'
 import { screwInsertDimensions } from '$lib/worker/geometry'
+import { BOTTOM_PLATE_ASSEMBLY_CLEARANCE, hasEmbeddedPlate } from './bottomPlate'
 
 const INCH = 25.4 // Multiplication factor for in -> mm
 
@@ -90,5 +91,6 @@ export function closestScrewHeight(c: Cuttleform, height: number, min = -Infinit
 }
 
 export function screwInsertHeight(c: Cuttleform) {
-  return closestScrewHeight(c, c.plateThickness + screwInsertDimensions(c).height * .75)
+  const plateClearance = hasEmbeddedPlate(c) ? BOTTOM_PLATE_ASSEMBLY_CLEARANCE : 0
+  return closestScrewHeight(c, c.plateThickness + plateClearance + screwInsertDimensions(c).height * .75)
 }

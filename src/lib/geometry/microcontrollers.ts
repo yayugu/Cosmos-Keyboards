@@ -3,6 +3,7 @@ import { Vector } from '$lib/worker/modeling/transformation'
 
 import type { ConnectorMaybeCustom, CustomConnector } from '$lib/worker/config.cosmos'
 import { screwInsertDimensions } from '$lib/worker/geometry'
+import { BOTTOM_PLATE_ASSEMBLY_CLEARANCE } from './bottomPlate'
 import { closestScrewHeight, SCREWS } from './screws'
 
 const STOPPER_HEIGHT = 2 // Size of stopper used to align board
@@ -11,17 +12,17 @@ const RAIL_WIDTH = 1.5 // Size of rails to add around the board
 const RAIL_RADIUS = 0.75 // How far in the rails stick
 const BACKSTOP_HEIGHT = 0.5 // How much extra backstop height to add
 
-/** Final vertical gap between the bottom plate and the installed holder. */
-export const BOARD_HOLDER_BOTTOM_CLEARANCE = 0.3 // mm
-
 /** Existing offset built into the holder model to keep it off the plate. */
 export const BOARD_HOLDER_LOCAL_BOTTOM_OFFSET = 0.1 // mm
+
+/** Final vertical gap between the bottom plate and the installed holder. */
+export const BOARD_HOLDER_BOTTOM_CLEARANCE = BOARD_HOLDER_LOCAL_BOTTOM_OFFSET + BOTTOM_PLATE_ASSEMBLY_CLEARANCE
 
 /**
  * Raise the holder, connector opening, and case-side screw mounts together so
  * the installed gap reaches {@link BOARD_HOLDER_BOTTOM_CLEARANCE}.
  */
-export const BOARD_HOLDER_ASSEMBLY_LIFT = BOARD_HOLDER_BOTTOM_CLEARANCE - BOARD_HOLDER_LOCAL_BOTTOM_OFFSET
+export const BOARD_HOLDER_ASSEMBLY_LIFT = BOTTOM_PLATE_ASSEMBLY_CLEARANCE
 
 const IN = 25.4 // in to mm
 
@@ -585,9 +586,9 @@ export function holderScrewHeight(c: Cuttleform) {
 
 export function holderTallScrewHeight(c: Cuttleform) {
   const elements = boardElements(c, false)
-  const preferred = c.plateThickness + holderThickness(elements) + screwInsertDimensions(c).height * 0.75
-  const min = c.plateThickness + holderThickness(elements) + screwInsertDimensions(c).height * 0.25
-  const max = c.plateThickness + holderThickness(elements) + screwInsertDimensions(c).height * 0.25
+  const preferred = c.plateThickness + BOARD_HOLDER_ASSEMBLY_LIFT + holderThickness(elements) + screwInsertDimensions(c).height * 0.75
+  const min = c.plateThickness + BOARD_HOLDER_ASSEMBLY_LIFT + holderThickness(elements) + screwInsertDimensions(c).height * 0.25
+  const max = c.plateThickness + BOARD_HOLDER_ASSEMBLY_LIFT + holderThickness(elements) + screwInsertDimensions(c).height * 0.25
   return closestScrewHeight(c, preferred, min, max)
 }
 

@@ -1,3 +1,4 @@
+import { embeddedCaseMountOffset } from '$lib/geometry/bottomPlate'
 import { keyInfo } from '$lib/geometry/keycaps'
 import { BOARD_HOLDER_LOCAL_BOTTOM_OFFSET, boardElements, holderBoundsOrigin, holderOuterRadius, holderThickness, localHolderBounds } from '$lib/geometry/microcontrollers'
 import { SCREWS } from '$lib/geometry/screws'
@@ -1032,7 +1033,7 @@ export function additionalHeight(c: Cuttleform, t?: Trsf) {
   // Calculate wall ki points given this boundary.
   // Then adjust height so 75% of the screw inserts will fit.
   const insertDim = screwInsertDimensions(c)
-  const insertHeight = insertDim.height + insertDim.outerTopRadius + 5
+  const insertHeight = insertDim.height + insertDim.outerTopRadius + 5 + embeddedCaseMountOffset(c)
 
   // const allPts = pts2D.flatMap(a => a.map(p => p.xyz()))
   // const allTris = cdt2d(allPts, [])
@@ -1254,7 +1255,7 @@ function findClosestWall(
 
   const biPts = walls.map(w => w.bi.origin())
   const insertDim = screwInsertDimensions(c)
-  const insertHeight = insertDim.height + insertDim.outerTopRadius + 5
+  const insertHeight = insertDim.height + insertDim.outerTopRadius + 5 + embeddedCaseMountOffset(c)
   walls.forEach((_, i) => {
     const center = transform.apply(screwOrigin(c, i + 0.5, walls))
     if (!cond(center)) return
@@ -1534,7 +1535,7 @@ export function* allScrewIndices(
   const kiMax = Math.max(...walls.map(w => w.ki.origin().dot(worldZ)))
 
   const insertDim = screwInsertDimensions(c)
-  const insertHeight = insertDim.height
+  const insertHeight = insertDim.height + embeddedCaseMountOffset(c)
 
   const positions = new Set(initialPositions)
   const holderBnd = (c.microcontroller || c.connectors.length || c.connector) && connOrigin ? holderBoundsOrigin(c, connOrigin.origin(), true) : undefined
@@ -2031,15 +2032,6 @@ export function wallSurfacesOuter(c: Cuttleform, wall: WallCriticalPoints) {
   const mo = wall.mo
   const bo = wall.bo
 
-  if (c.shell.type === 'basic' && c.shell.embedded) {
-    const boLow = bo.translated(0, 0, -c.plateThickness)
-    return [
-      makeLine(ti, to, wall, wall.nRoundNext, wall.nRoundPrev, false, false),
-      makeLine(to, mo, wall),
-      makeLine(mo, boLow, wall),
-    ]
-  }
-
   return [
     makeLine(ti, to, wall, wall.nRoundNext, wall.nRoundPrev, false, false),
     makeLine(to, mo, wall),
@@ -2054,18 +2046,6 @@ export function wallSurfacesInner(c: Cuttleform, wall: WallCriticalPoints) {
   const bi = wall.bi
   const mi = wall.mi
   const ki = wall.ki
-
-  if (c.shell.type === 'basic' && c.shell.embedded) {
-    const boLow = bo.translated(0, 0, -c.plateThickness)
-    const biLow = bi.translated(0, 0, -c.plateThickness)
-    return [
-      makeLine(boLow, biLow, wall),
-      makeLine(biLow, bi, wall),
-      makeLine(bi, mi, wall),
-      makeLine(mi, ki, wall, false, false, wall.nRoundNext, wall.nRoundPrev),
-      makeLine(ki, ti, wall, wall.nRoundNext, wall.nRoundPrev, wall.nRoundNext, wall.nRoundPrev),
-    ]
-  }
 
   return [
     makeLine(bo, bi, wall),

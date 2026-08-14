@@ -1,4 +1,5 @@
 import type { TopoDS_Shell } from '$assets/replicad_single'
+import { embeddedPlateTopOffset, hasEmbeddedPlate } from '$lib/geometry/bottomPlate'
 import {
   BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
   BOARD_PROPERTIES,
@@ -10,9 +11,10 @@ import {
   STOPPER_WIDTH,
 } from '$lib/geometry/microcontrollers'
 import { SCREWS } from '$lib/geometry/screws'
+import { partBottom } from '$lib/geometry/socketsParts'
 import { processPlate } from '@pro/art'
 import { makeStiltsPlate, makeStiltsPlateSimpleMesh, splitStiltsScrewInserts } from '@pro/stiltsModel'
-import { cast, CornerFinder, downcast, draw, drawCircle, Drawing, drawRoundedRectangle, Face, loft, type Point, type Sketch, Sketcher, Solid } from 'replicad'
+import { cast, CornerFinder, downcast, draw, drawCircle, type Drawing, drawRoundedRectangle, Face, loft, type Point, type Sketch, Sketcher, Solid } from 'replicad'
 import type { TiltGeometry } from './cachedGeometry'
 import { createTriangleMap } from './concaveman'
 import { convertToMaybeCustomConnectors, type Cuttleform, type Geometry } from './config'
@@ -93,14 +95,11 @@ export function wallInnerSurfaces(c: Cuttleform, geo: Geometry, offset: number) 
       ti: w.ti.pretranslated(displacement.xyz()),
     }
     const surf = wallSurfacesInner(c, wc)
-    // Skip bottom segments: 1 normally (bo→bi), 2 when embedded (boLow→biLow, biLow→bi)
-    const embedded = c.shell.type === 'basic' && c.shell.embedded
-    const innerWallSegments = surf.slice(embedded ? 2 : 1)
     return [
       ...(c.shell.type == 'tilt'
         ? [makeLine(wc.bi.translated(0, 0, -EXTRA_HEIGHT), wc.bi.pretranslated(0, 0, -c.plateThickness), wc), makeLine(wc.bi.pretranslated(0, 0, -c.plateThickness), wc.bi, wc)]
         : [makeLine(wc.bi.pretranslated(0, 0, -EXTRA_HEIGHT), wc.bi, wc)]),
-      ...innerWallSegments,
+      ...surf.slice(1),
       makeLine(wc.ti, wc.ti.translated(0, 0, EXTRA_HEIGHT), wc, w.nRoundNext, w.nRoundPrev, false, false),
     ]
   })
@@ -350,7 +349,7 @@ export function screwStraightProfile(c: Cuttleform, height = c.plateThickness, d
 }
 
 function cutPlateWithHoles(c: Cuttleform, plate: Solid, screwPositions: Trsf[]) {
-  if (!c.screwIndices.length || !screwPositions.length) return plate
+  if (!screwPositions.length) return plate
 
   const profile = c.screwCountersink
     ? screwCountersunkProfile(c)
@@ -372,6 +371,58 @@ function cutPlateWithHoles(c: Cuttleform, plate: Solid, screwPositions: Trsf[]) 
   return result
 }
 
+/**
+ * Remove only the areas of an embedded plate that overlap components hanging
+ * below a socket. partBottom is deliberately conservative: a small XY/Z
+ * tolerance keeps printed parts from rubbing even when the plate does not span
+ * the complete case floor afterwards.
+ */
+function cutEmbeddedPlateWithPartBottoms(c: Cuttleform, geo: Geometry, plate: Solid) {
+  if (!hasEmbeddedPlate(c)) return plate
+
+  const plateBottom = geo.bottomZ
+  const plateTop = plateBottom + c.plateThickness
+  const cutouts: Solid[] = []
+
+  for (let i = 0; i < c.keys.length; i++) {
+    const transform = geo.keyHolesTrsfs[i]
+    for (const points of partBottom(c.keys[i])) {
+      if (!points.length) continue
+
+      const minX = Math.min(...points.map(point => point[0])) - EMBEDDED_PLATE_TOL
+      const maxX = Math.max(...points.map(point => point[0])) + EMBEDDED_PLATE_TOL
+      const minY = Math.min(...points.map(point => point[1])) - EMBEDDED_PLATE_TOL
+      const maxY = Math.max(...points.map(point => point[1])) + EMBEDDED_PLATE_TOL
+      const minZ = Math.min(...points.map(point => point[2])) - EMBEDDED_PLATE_TOL
+      const maxZ = EMBEDDED_PLATE_TOL
+
+      const worldPoints = [
+        ...points,
+        ...points.map(point => [point[0], point[1], 0] as [number, number, number]),
+      ].map(point => transform.apply(new Vector(...point)))
+      const worldMinZ = Math.min(...worldPoints.map(point => point.z))
+      const worldMaxZ = Math.max(...worldPoints.map(point => point.z))
+      if (worldMinZ >= plateTop || worldMaxZ <= plateBottom) continue
+
+      const cutout = drawRectangleByBounds(minX, maxX, minY, maxY)
+        .sketchOnPlane('XY', minZ)
+        .extrude(maxZ - minZ) as Solid
+      cutouts.push(transform.transform(cutout))
+    }
+  }
+
+  if (!cutouts.length) return plate
+
+  const splitter = new Splitter()
+  splitter.addArgument(plate)
+  for (const cutout of cutouts) splitter.addTool(cutout)
+  splitter.perform()
+
+  const result = splitter.takeBiggest()
+  if (!result) throw new Error('Error cutting component clearance from embedded plate')
+  return result
+}
+
 interface PlateParams {
   worldX: Vector
   worldY: Vector
@@ -386,7 +437,8 @@ interface PlateParams {
 async function makeNormalPlate(c: Cuttleform, geo: PlateParams) {
   const sketch = plateSketch(c, geo).sketchOnPlane('XY')
   const plate = sketch.extrude(-c.plateThickness) as Solid
-  const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ).pretranslate(0, 0, geo.bottomZ)
+  const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ)
+    .pretranslate(0, 0, geo.bottomZ + embeddedPlateTopOffset(c))
   const transformedPlate = trsf.transform(plate)
   if (c.plate && c.shell.type !== 'tilt') return await processPlate(c, geo as Geometry, transformedPlate)
   return transformedPlate
@@ -419,7 +471,8 @@ export function makePlateMesh(c: Cuttleform, geo: Geometry, cut = false, inserts
   const makeThePlate = (geo: PlateParams) => {
     const sketch = plateSketch(c, geo)
     const plate = sketch.extrudeMesh(-c.plateThickness)
-    const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ).pretranslate(0, 0, geo.bottomZ)
+    const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ)
+      .pretranslate(0, 0, geo.bottomZ + embeddedPlateTopOffset(c))
     const mat = trsf.Matrix4()
     for (let i = 0; i < plate.vertices.length; i += 3) {
       plate.vertices.set(new Vector().fromArray(plate.vertices, i).applyMatrix4(mat).xyz(), i)
@@ -456,6 +509,14 @@ export function makePlate(c: Cuttleform, geo: Geometry, cut = false, inserts = f
           inserts ? makerScrewInserts(c, geo, ['plate']) : null,
         ]),
       bottom: async () => cutPlateWithHoles(c, await makeBottomestPlate(c, tiltGeo), tiltGeo.bottomScrewPositions),
+    }
+  }
+  if (hasEmbeddedPlate(c)) {
+    return {
+      top: async () => {
+        const plate = cutPlateWithHoles(c, await makeNormalPlate(c, geo), positions)
+        return cutEmbeddedPlateWithPartBottoms(c, geo, plate)
+      },
     }
   }
   if (c.shell.type == 'basic' && c.shell.lip) {
