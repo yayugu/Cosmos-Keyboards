@@ -190,7 +190,7 @@ export function roundedSideWallPoints(c: Cuttleform, walls: WallCriticalPoints[]
   const area = sideSignedArea(outerPoints)
   if (Math.abs(area) < 1e-6) return walls
 
-  return walls.flatMap((wall, index) => {
+  const roundedWalls = walls.flatMap((wall, index) => {
     const prev = outerPoints[(index - 1 + walls.length) % walls.length]
     const point = outerPoints[index]
     const next = outerPoints[(index + 1) % walls.length]
@@ -262,6 +262,20 @@ export function roundedSideWallPoints(c: Cuttleform, walls: WallCriticalPoints[]
         nRoundPrev: true,
       }
     })
+  })
+
+  // A rounded corner may border a point that cannot be rounded (for example a
+  // collinear or very short corner). The edge between them must still be
+  // treated consistently from both ends or joinWalls cannot connect the wall
+  // surface grid. Prefer a straight join whenever either endpoint requests it.
+  return roundedWalls.map((wall, index) => {
+    const prev = roundedWalls[(index - 1 + roundedWalls.length) % roundedWalls.length]
+    const next = roundedWalls[(index + 1) % roundedWalls.length]
+    return {
+      ...wall,
+      nRoundPrev: wall.nRoundPrev || prev.nRoundNext,
+      nRoundNext: wall.nRoundNext || next.nRoundPrev,
+    }
   })
 }
 
@@ -2076,8 +2090,7 @@ export function wallCurve(conf: Cuttleform, a: Trsf, b: Trsf, c: Trsf, d: Trsf, 
 }
 
 function wallCurve2(conf: Cuttleform, a: Trsf, b: Trsf, c: Trsf, d: Trsf, wb: WallCriticalPoints, wc: WallCriticalPoints, x: boolean, y: boolean, worldZ: Vector, bottomZ: number) {
-  if (x != y) throw new Error('expected round prev to match next')
-  if (x) {
+  if (x || y) {
     return lineToCurve(b, c)
   }
   return wallCurve(conf, a, b, c, d, wb, wc, worldZ, bottomZ)

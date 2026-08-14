@@ -73,10 +73,21 @@ export class WorkerPool<T> {
 
   async execute<R>(fn: (w: Remote<T>) => Promise<R>, name?: string) {
     const worker = await this.findAvailable()
-    const task = fn(worker.remote)
     worker.availableStore.set(false)
     worker.available = false
-    worker.task = task.then(() => worker)
+    const task = Promise.resolve().then(() => fn(worker.remote))
+    worker.task = task.then(
+      () => {
+        worker.availableStore.set(true)
+        worker.available = true
+        return worker
+      },
+      () => {
+        worker.availableStore.set(true)
+        worker.available = true
+        return worker
+      },
+    )
     const start = performance.now()
     let result: R
     try {
@@ -93,8 +104,6 @@ export class WorkerPool<T> {
       end: performance.now(),
       ocTime: (result as any)?.ocTime || 0,
     }])
-    worker.availableStore.set(true)
-    worker.available = true
     return result
   }
 

@@ -81,6 +81,21 @@ test('side fillets shrink to fit short neighboring edges', () => {
   expect(first.y).toBeCloseTo(1.8, 5)
 })
 
+test('rounded and unrounded side points agree on how their shared edge joins', () => {
+  const input = walls(
+    [[0, 0], [10, 0], [20, 0], [20, 20], [0, 20]],
+    [[2, 2], [10, 2], [18, 2], [18, 18], [2, 18]],
+  )
+  const output = roundedSideWallPoints(config(3), input, worldZ)
+
+  // The middle point on the bottom edge is collinear, so it remains sharp
+  // while its neighboring corners expand into fillet segments.
+  expect(output.filter(wall => wall.pt === 1)).toHaveLength(1)
+  for (let i = 0; i < output.length; i++) {
+    expect(output[i].nRoundNext).toBe(output[(i + 1) % output.length].nRoundPrev)
+  }
+})
+
 test('zero radius leaves wall points untouched', () => {
   const input = walls(
     [[0, 0], [20, 0], [20, 20], [0, 20]],
