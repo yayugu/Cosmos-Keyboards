@@ -9,7 +9,7 @@ import cdt2d from 'cdt2d'
 import findBoundary from 'simplicial-complex-boundary'
 import { ExtrudeGeometry, Matrix3, Shape, Triangle, type Vector3Tuple } from 'three'
 import { Vector2 } from 'three/src/math/Vector2.js'
-import { Clipper, ClipperOffset, EndType, IntPoint, JoinType, Path, Paths, PolyType } from './clipper'
+import { Clipper, ClipperOffset, ClipType, EndType, IntPoint, JoinType, Path, Paths, PolyFillType, PolyType } from './clipper'
 import concaveman from './concaveman'
 import { type Cuttleform, type CuttleKey, type Geometry } from './config'
 import { intersectLineCircle, intersectPolyPoly, intersectPtPoly, intersectTriCircle } from './geometry.intersections'
@@ -105,14 +105,9 @@ function sideSignedArea(points: Point2[]) {
   return area / 2
 }
 
-const CLIPPER_COORDINATE_SCALE = 1000
+const CLIPPER_COORDINATE_SCALE = 10000
 
-/** Offset a closed 2D polygon inward while resolving concave corners and self-intersections. */
-export function insetClosedPath(points: Point2[], inset: number): Point2[] {
-  if (inset < 0) throw new Error('Polygon inset must not be negative')
-  if (inset === 0) return points.map(point => [...point])
-  if (points.length < 3) throw new Error('Cannot inset a polygon with fewer than three points')
-
+function toClipperPath(points: Point2[]) {
   const path = new Path()
   for (const [x, y] of points) {
     path.push(
@@ -122,22 +117,76 @@ export function insetClosedPath(points: Point2[], inset: number): Point2[] {
       ),
     )
   }
+  return path
+}
+
+function fromClipperPath(path: Path): Point2[] {
+  return path.map(({ x, y }) =>
+    [
+      x / CLIPPER_COORDINATE_SCALE,
+      y / CLIPPER_COORDINATE_SCALE,
+    ] as Point2
+  )
+}
+
+export function closedPathArea(points: Point2[]) {
+  return Math.abs(sideSignedArea(points))
+}
+
+/** Offset a closed 2D polygon inward while resolving concave corners and self-intersections. */
+export function insetClosedPath(points: Point2[], inset: number): Point2[] {
+  if (inset < 0) throw new Error('Polygon inset must not be negative')
+  if (inset === 0) return points.map(point => [...point])
+  if (points.length < 3) throw new Error('Cannot inset a polygon with fewer than three points')
 
   const clipper = new ClipperOffset(2, 0.02 * CLIPPER_COORDINATE_SCALE)
-  clipper.AddPath(path, JoinType.jtMiter, EndType.etClosedPolygon)
+  clipper.AddPath(toClipperPath(points), JoinType.jtMiter, EndType.etClosedPolygon)
   const offsetPaths = new Paths()
   clipper.Execute(offsetPaths, -inset * CLIPPER_COORDINATE_SCALE)
   if (!offsetPaths.length) throw new Error('Polygon inset removed the complete path')
 
-  const paths = offsetPaths.map(path =>
-    path.map(({ x, y }) =>
-      [
-        x / CLIPPER_COORDINATE_SCALE,
-        y / CLIPPER_COORDINATE_SCALE,
-      ] as Point2
-    )
-  )
+  const paths = offsetPaths.map(fromClipperPath)
   return paths.reduce((largest, path) => Math.abs(sideSignedArea(path)) > Math.abs(sideSignedArea(largest)) ? path : largest)
+}
+
+/** Return the largest connected area shared by every closed polygon. */
+export function intersectClosedPaths(polygons: Point2[][]): Point2[] {
+  if (!polygons.length) throw new Error('Cannot intersect an empty polygon list')
+  if (polygons.some(points => points.length < 3)) throw new Error('Cannot intersect a polygon with fewer than three points')
+
+  let intersections = new Paths()
+  intersections.push(toClipperPath(polygons[0]))
+  for (let i = 1; i < polygons.length; i++) {
+    const clipper = new Clipper()
+    clipper.AddPaths(intersections, PolyType.ptSubject, true)
+    clipper.AddPath(toClipperPath(polygons[i]), PolyType.ptClip, true)
+    const results = new Paths()
+    if (!clipper.Execute(ClipType.ctIntersection, results, PolyFillType.pftNonZero, PolyFillType.pftNonZero) || !results.length) {
+      throw new Error('Case cross-sections have no common area for the embedded plate')
+    }
+    intersections = results
+  }
+  const largest = intersections.reduce((largest, path) => Math.abs(sideSignedArea(fromClipperPath(path))) > Math.abs(sideSignedArea(fromClipperPath(largest))) ? path : largest)
+  return fromClipperPath(largest)
+}
+
+/** Intersect the piecewise-linear inner wall profile with a plane normal to worldZ. */
+export function innerWallPointAtZ(wall: WallCriticalPoints, worldZ: Vector, targetZ: number) {
+  const profile = [wall.bi, wall.mi, wall.ki, wall.ti]
+  const first = profile[0].origin()
+  if (Math.abs(first.dot(worldZ) - targetZ) < 1e-6) return first
+
+  for (let i = 0; i < profile.length - 1; i++) {
+    const start = profile[i].origin()
+    const end = profile[i + 1].origin()
+    const startZ = start.dot(worldZ)
+    const endZ = end.dot(worldZ)
+    if (targetZ < Math.min(startZ, endZ) - 1e-6 || targetZ > Math.max(startZ, endZ) + 1e-6) continue
+    if (Math.abs(endZ - startZ) < 1e-6) continue
+    return start.lerp(end, (targetZ - startZ) / (endZ - startZ))
+  }
+
+  throw new Error('Could not intersect the inner wall at the embedded plate height')
 }
 
 function sideCornerGeometry(points: Point2[], index: number, radius: number): SideCornerGeometry | null {

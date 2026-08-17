@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Cuttleform } from './config'
-import { insetClosedPath, roundedSideWallPoints, type WallCriticalPoints } from './geometry'
+import { innerWallPointAtZ, insetClosedPath, intersectClosedPaths, roundedSideWallPoints, type WallCriticalPoints } from './geometry'
 import Trsf, { Vector } from './modeling/transformation'
 
 const worldZ = new Vector(0, 0, 1)
@@ -113,6 +113,35 @@ test('closed path inset resolves a concave thumb-like corner', () => {
   expect(output).toContainEqual([3.6, 3.6])
   expect(output).toContainEqual([9.6, 3.6])
   expect(output).toContainEqual([3.6, 9.6])
+})
+
+test('closed path intersection keeps the narrowest region across all heights', () => {
+  const wide = [[0, 0], [20, 0], [20, 10], [0, 10]] as [number, number][]
+  const narrow = [[2, 1], [18, 1], [18, 9], [2, 9]] as [number, number][]
+  const output = intersectClosedPaths([wide, narrow, wide])
+  const xs = output.map(point => point[0])
+  const ys = output.map(point => point[1])
+
+  expect(Math.min(...xs)).toBe(2)
+  expect(Math.max(...xs)).toBe(18)
+  expect(Math.min(...ys)).toBe(1)
+  expect(Math.max(...ys)).toBe(9)
+})
+
+test('inner wall intersection follows the taper above its vertical base', () => {
+  const wall = walls(
+    [[0, 0], [20, 0], [20, 20]],
+    [[0, 0], [18, 2], [18, 18]],
+  )[0]
+  wall.bi = point([0, 0], 0)
+  wall.mi = point([0, 0], 1)
+  wall.ki = point([2, 0], 5)
+  wall.ti = point([2, 0], 10)
+
+  const intersection = innerWallPointAtZ(wall, worldZ, 3)
+  expect(intersection.x).toBeCloseTo(1)
+  expect(intersection.y).toBeCloseTo(0)
+  expect(intersection.z).toBeCloseTo(3)
 })
 
 test('zero radius leaves wall points untouched', () => {

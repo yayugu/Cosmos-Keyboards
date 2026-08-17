@@ -3,8 +3,8 @@ import { BOTTOM_PLATE_ASSEMBLY_CLEARANCE, BOTTOM_PLATE_XY_CLEARANCE } from '$lib
 import { BOARD_HOLDER_ASSEMBLY_LIFT, BOARD_HOLDER_BOTTOM_CLEARANCE, BOARD_HOLDER_LOCAL_BOTTOM_OFFSET } from '$lib/geometry/microcontrollers'
 import { expect, test } from 'bun:test'
 import { cuttleConf, newGeometry } from './config'
-import { insetClosedPath, originForConnector, roundedSideWallPoints, wallSurfacesInner } from './geometry'
-import { makePlateMesh } from './model'
+import { closedPathArea, innerWallPointAtZ, insetClosedPath, intersectClosedPaths, originForConnector, roundedSideWallPoints, wallSurfacesInner } from './geometry'
+import { embeddedPlateOutline, embeddedPlateSectionHeights, makePlateMesh } from './model'
 
 test('raises the complete holder system while leaving its shared plate hole on the plate', () => {
   const config = cuttleConf(defaultConfig.options as any)
@@ -62,21 +62,61 @@ test('moves an embedded plate inside the case and raises all case-side mounts ab
   expect(Math.min(...plateZ)).toBeCloseTo(geo.bottomZ)
   expect(Math.max(...plateZ)).toBeCloseTo(geo.bottomZ + config.plateThickness)
 
-  const caseOutline = roundedSideWallPoints(config, geo.allWallCriticalPoints(), geo.worldZ)
-    .map(wall =>
-      [
-        wall.bi.origin().dot(geo.worldX),
-        wall.bi.origin().dot(geo.worldY),
-      ] as [number, number]
+  const roundedWalls = roundedSideWallPoints(config, geo.allWallCriticalPoints(), geo.worldZ)
+  const outlineAtHeight = (height: number) =>
+    insetClosedPath(
+      roundedWalls.map(wall => {
+        const point = innerWallPointAtZ(wall, geo.worldZ, geo.bottomZ + height)
+        return [point.dot(geo.worldX), point.dot(geo.worldY)]
+      }),
+      BOTTOM_PLATE_XY_CLEARANCE,
     )
-  const expectedOutline = insetClosedPath(caseOutline, BOTTOM_PLATE_XY_CLEARANCE)
-  for (const point of expectedOutline) {
-    let closest = Infinity
+  const taper = roundedWalls.map(wall =>
+    innerWallPointAtZ(wall, geo.worldZ, geo.bottomZ + config.plateThickness)
+      .sub(wall.bi.origin())
+      .cross(geo.worldZ)
+      .length()
+  )
+  expect(Math.max(...taper)).toBeGreaterThan(0.1)
+
+  const plateOutline = embeddedPlateOutline(config, geo)
+  const inspectionHeights = new Set(embeddedPlateSectionHeights(config, geo, roundedWalls))
+  const inspectionStep = 0.025
+  const numberOfInspectionSteps = Math.ceil(config.plateThickness / inspectionStep)
+  for (let i = 0; i <= numberOfInspectionSteps; i++) {
+    inspectionHeights.add(config.plateThickness * i / numberOfInspectionSteps)
+  }
+  for (const height of inspectionHeights) {
+    const sharedArea = closedPathArea(intersectClosedPaths([plateOutline, outlineAtHeight(height)]))
+    expect(closedPathArea(plateOutline) - sharedArea).toBeLessThan(0.01)
+  }
+
+  const outlineCoordinatesAtHeight = (height: number) => {
+    const coordinates = new Set<string>()
     for (let i = 0; i < plate.vertices.length; i += 3) {
-      const x = plate.vertices[i] * geo.worldX.x + plate.vertices[i + 1] * geo.worldX.y + plate.vertices[i + 2] * geo.worldX.z
-      const y = plate.vertices[i] * geo.worldY.x + plate.vertices[i + 1] * geo.worldY.y + plate.vertices[i + 2] * geo.worldY.z
-      closest = Math.min(closest, Math.hypot(point[0] - x, point[1] - y))
+      const vertex = [plate.vertices[i], plate.vertices[i + 1], plate.vertices[i + 2]]
+      const z = vertex[0] * geo.worldZ.x + vertex[1] * geo.worldZ.y + vertex[2] * geo.worldZ.z
+      if (Math.abs(z - geo.bottomZ - height) > 1e-4) continue
+      const x = vertex[0] * geo.worldX.x + vertex[1] * geo.worldX.y + vertex[2] * geo.worldX.z
+      const y = vertex[0] * geo.worldY.x + vertex[1] * geo.worldY.y + vertex[2] * geo.worldY.z
+      coordinates.add(`${x.toFixed(4)},${y.toFixed(4)}`)
     }
-    expect(closest).toBeLessThan(1e-4)
+    return [...coordinates].sort()
+  }
+  expect(outlineCoordinatesAtHeight(0)).toEqual(outlineCoordinatesAtHeight(config.plateThickness))
+
+  for (const height of [0, config.plateThickness]) {
+    for (const point of plateOutline) {
+      let closest = Infinity
+      for (let i = 0; i < plate.vertices.length; i += 3) {
+        const vertex = [plate.vertices[i], plate.vertices[i + 1], plate.vertices[i + 2]]
+        const z = vertex[0] * geo.worldZ.x + vertex[1] * geo.worldZ.y + vertex[2] * geo.worldZ.z
+        if (Math.abs(z - geo.bottomZ - height) > 1e-4) continue
+        const x = vertex[0] * geo.worldX.x + vertex[1] * geo.worldX.y + vertex[2] * geo.worldX.z
+        const y = vertex[0] * geo.worldY.x + vertex[1] * geo.worldY.y + vertex[2] * geo.worldY.z
+        closest = Math.min(closest, Math.hypot(point[0] - x, point[1] - y))
+      }
+      expect(closest).toBeLessThan(1e-4)
+    }
   }
 })

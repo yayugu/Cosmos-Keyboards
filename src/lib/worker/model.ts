@@ -21,8 +21,11 @@ import { convertToMaybeCustomConnectors, type Cuttleform, type Geometry } from '
 import type { ConnectorMaybeCustom, CustomConnector } from './config.cosmos'
 import {
   bezierPatch,
+  closedPathArea,
   type CriticalPoints,
+  innerWallPointAtZ,
   insetClosedPath,
+  intersectClosedPaths,
   joinWalls,
   keyCriticalPoints,
   lineToCurve,
@@ -42,7 +45,7 @@ import {
   wallSurfacesOuter,
   webThickness,
 } from './geometry'
-import { bezierFace, BezierSketch, BezierSketcher, CompBezierSurface } from './modeling/bezier'
+import { bezierFace, BezierSketcher, CompBezierSurface } from './modeling/bezier'
 import { makeCacher } from './modeling/cacher'
 import { buildFixedSolid, buildSewnSolid, buildSolid, combine, getOC, makeQuad, makeTriangle } from './modeling/index'
 import { Splitter } from './modeling/splitter'
@@ -302,21 +305,84 @@ export function webSolid(c: Cuttleform, geo: Geometry) {
   return surface
 }
 
-function plateSketch(c: Cuttleform, geo: PlateParams, offset = 0) {
-  let sketch: BezierSketch
+type PlateOutlinePoint = [number, number]
+
+const EMBEDDED_PLATE_SECTION_STEP = 0.05
+
+function plateCaseOutlineAtHeight(
+  geo: PlateParams,
+  walls: WallCriticalPoints[],
+  height: number,
+): PlateOutlinePoint[] {
+  const targetZ = geo.bottomZ + height
+  return insetClosedPath(
+    walls.map(w => {
+      const point = innerWallPointAtZ(w, geo.worldZ, targetZ)
+      return [point.dot(geo.worldX), point.dot(geo.worldY)]
+    }),
+    BOTTOM_PLATE_XY_CLEARANCE,
+  )
+}
+
+export function embeddedPlateSectionHeights(c: Cuttleform, geo: PlateParams, walls: WallCriticalPoints[]) {
+  const heights = new Set<number>([0, c.plateThickness])
+  const numberOfSteps = Math.ceil(c.plateThickness / EMBEDDED_PLATE_SECTION_STEP)
+  for (let i = 1; i < numberOfSteps; i++) heights.add(c.plateThickness * i / numberOfSteps)
+
+  for (const wall of walls) {
+    for (const point of [wall.mi, wall.ki, wall.ti]) {
+      const height = point.origin().dot(geo.worldZ) - geo.bottomZ
+      if (height > 0 && height < c.plateThickness) heights.add(height)
+    }
+  }
+  return [...heights].sort((a, b) => a - b)
+}
+
+/**
+ * Use one footprint that fits every case cross-section traversed during insertion.
+ * Keeping that footprint constant prevents a plate hourglass or an intermediate bulge.
+ */
+export function embeddedPlateOutline(c: Cuttleform, geo: PlateParams, offset = 0): PlateOutlinePoint[] {
+  const walls = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
+  const sectionOutlines = embeddedPlateSectionHeights(c, geo, walls)
+    .map(height => plateCaseOutlineAtHeight(geo, walls, height))
+  const outline = intersectClosedPaths(sectionOutlines)
+
+  // Keep the construction check next to the operation so STL and preview cannot
+  // silently diverge if the polygon implementation changes later.
+  const outlineArea = closedPathArea(outline)
+  for (let i = 0; i < sectionOutlines.length; i++) {
+    const section = sectionOutlines[i]
+    const sharedArea = closedPathArea(intersectClosedPaths([outline, section]))
+    if (outlineArea - sharedArea > 0.01) {
+      throw new Error(
+        `Embedded plate extends outside sampled case cross-section ${i}: ${outlineArea - sharedArea} mm²`,
+      )
+    }
+  }
+  return outline
+}
+
+function plateOutline(c: Cuttleform, geo: PlateParams, offset = 0): PlateOutlinePoint[] {
+  if (hasEmbeddedPlate(c)) return embeddedPlateOutline(c, geo, offset)
+
   const wall = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
 
   const planePtV = (v: Vector) => [v.dot(geo.worldX), v.dot(geo.worldY)] as [number, number]
   const planePt = (t: Trsf) => planePtV(t.origin())
-  const points = c.shell.type === 'basic' && c.shell.embedded
-    ? insetClosedPath(wall.map(w => planePt(w.bi)), BOTTOM_PLATE_XY_CLEARANCE)
-    : wall.map(w => planePt(w.bo))
+  return wall.map(w => planePt(w.bo))
+}
+
+function sketchPlateOutline(points: PlateOutlinePoint[]) {
   const sketcher = new BezierSketcher().movePointerTo(points[0])
   for (let i = 1; i < points.length; i++) {
     sketcher.lineTo(points[i])
   }
-  sketch = sketcher.close()
-  return sketch
+  return sketcher.close()
+}
+
+function plateSketch(c: Cuttleform, geo: PlateParams, offset = 0) {
+  return sketchPlateOutline(plateOutline(c, geo, offset))
 }
 
 function genericScrewCountersunkProfile(innerD: number, outerD: number, angle: number, height: number, margin: number) {
@@ -432,8 +498,7 @@ interface PlateParams {
 }
 
 async function makeNormalPlate(c: Cuttleform, geo: PlateParams) {
-  const sketch = plateSketch(c, geo).sketchOnPlane('XY')
-  const plate = sketch.extrude(-c.plateThickness) as Solid
+  const plate = plateSketch(c, geo).sketchOnPlane('XY').extrude(-c.plateThickness) as Solid
   const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ)
     .pretranslate(0, 0, geo.bottomZ + embeddedPlateTopOffset(c))
   const transformedPlate = trsf.transform(plate)
@@ -466,8 +531,7 @@ interface Plate {
 
 export function makePlateMesh(c: Cuttleform, geo: Geometry, cut = false, inserts = false) {
   const makeThePlate = (geo: PlateParams) => {
-    const sketch = plateSketch(c, geo)
-    const plate = sketch.extrudeMesh(-c.plateThickness)
+    const plate = plateSketch(c, geo).extrudeMesh(-c.plateThickness)
     const trsf = new Trsf().coordSystemChange(new Vector(), geo.worldX, geo.worldZ)
       .pretranslate(0, 0, geo.bottomZ + embeddedPlateTopOffset(c))
     const mat = trsf.Matrix4()
