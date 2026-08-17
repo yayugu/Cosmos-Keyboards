@@ -9,7 +9,7 @@ import cdt2d from 'cdt2d'
 import findBoundary from 'simplicial-complex-boundary'
 import { ExtrudeGeometry, Matrix3, Shape, Triangle, type Vector3Tuple } from 'three'
 import { Vector2 } from 'three/src/math/Vector2.js'
-import { Clipper, ClipperOffset, EndType, JoinType, Paths, PolyType } from './clipper'
+import { Clipper, ClipperOffset, EndType, IntPoint, JoinType, Path, Paths, PolyType } from './clipper'
 import concaveman from './concaveman'
 import { type Cuttleform, type CuttleKey, type Geometry } from './config'
 import { intersectLineCircle, intersectPolyPoly, intersectPtPoly, intersectTriCircle } from './geometry.intersections'
@@ -103,6 +103,41 @@ function sideSignedArea(points: Point2[]) {
     area += p[0] * q[1] - q[0] * p[1]
   }
   return area / 2
+}
+
+const CLIPPER_COORDINATE_SCALE = 1000
+
+/** Offset a closed 2D polygon inward while resolving concave corners and self-intersections. */
+export function insetClosedPath(points: Point2[], inset: number): Point2[] {
+  if (inset < 0) throw new Error('Polygon inset must not be negative')
+  if (inset === 0) return points.map(point => [...point])
+  if (points.length < 3) throw new Error('Cannot inset a polygon with fewer than three points')
+
+  const path = new Path()
+  for (const [x, y] of points) {
+    path.push(
+      new IntPoint(
+        Math.round(x * CLIPPER_COORDINATE_SCALE),
+        Math.round(y * CLIPPER_COORDINATE_SCALE),
+      ),
+    )
+  }
+
+  const clipper = new ClipperOffset(2, 0.02 * CLIPPER_COORDINATE_SCALE)
+  clipper.AddPath(path, JoinType.jtMiter, EndType.etClosedPolygon)
+  const offsetPaths = new Paths()
+  clipper.Execute(offsetPaths, -inset * CLIPPER_COORDINATE_SCALE)
+  if (!offsetPaths.length) throw new Error('Polygon inset removed the complete path')
+
+  const paths = offsetPaths.map(path =>
+    path.map(({ x, y }) =>
+      [
+        x / CLIPPER_COORDINATE_SCALE,
+        y / CLIPPER_COORDINATE_SCALE,
+      ] as Point2
+    )
+  )
+  return paths.reduce((largest, path) => Math.abs(sideSignedArea(path)) > Math.abs(sideSignedArea(largest)) ? path : largest)
 }
 
 function sideCornerGeometry(points: Point2[], index: number, radius: number): SideCornerGeometry | null {

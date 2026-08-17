@@ -1,5 +1,5 @@
 import type { TopoDS_Shell } from '$assets/replicad_single'
-import { embeddedPlateTopOffset, hasEmbeddedPlate } from '$lib/geometry/bottomPlate'
+import { BOTTOM_PLATE_XY_CLEARANCE, embeddedPlateTopOffset, hasEmbeddedPlate } from '$lib/geometry/bottomPlate'
 import {
   BOARD_HOLDER_LOCAL_BOTTOM_OFFSET,
   BOARD_PROPERTIES,
@@ -22,6 +22,7 @@ import type { ConnectorMaybeCustom, CustomConnector } from './config.cosmos'
 import {
   bezierPatch,
   type CriticalPoints,
+  insetClosedPath,
   joinWalls,
   keyCriticalPoints,
   lineToCurve,
@@ -59,7 +60,7 @@ const BOARD_TOLERANCE_XY = 0.5
 const BOARD_COMPONENT_TOL = 0.1 // Added to sides of cutouts on board holder
 const TILT_PARTS_SEPARATION = 0.05 // How far apart the two components of tilts plate should be
 
-const EMBEDDED_PLATE_TOL = 0.2
+const EMBEDDED_PLATE_COMPONENT_Z_CLEARANCE = 0.2
 const SMOOTHAPEX = false
 
 export async function keyHoles(c: Cuttleform, transforms: Trsf[]) {
@@ -304,16 +305,12 @@ export function webSolid(c: Cuttleform, geo: Geometry) {
 function plateSketch(c: Cuttleform, geo: PlateParams, offset = 0) {
   let sketch: BezierSketch
   const wall = roundedSideWallPoints(c, geo.allWallCriticalPoints(offset), geo.worldZ)
-  const wallPt = (w: WallCriticalPoints) => {
-    if (c.shell.type === 'basic' && c.shell.embedded) {
-      return w.bi.pretranslated(-EMBEDDED_PLATE_TOL, 0, 0)
-    }
-    return w.bo
-  }
 
   const planePtV = (v: Vector) => [v.dot(geo.worldX), v.dot(geo.worldY)] as [number, number]
   const planePt = (t: Trsf) => planePtV(t.origin())
-  const points = wall.map(w => planePt(wallPt(w)))
+  const points = c.shell.type === 'basic' && c.shell.embedded
+    ? insetClosedPath(wall.map(w => planePt(w.bi)), BOTTOM_PLATE_XY_CLEARANCE)
+    : wall.map(w => planePt(w.bo))
   const sketcher = new BezierSketcher().movePointerTo(points[0])
   for (let i = 1; i < points.length; i++) {
     sketcher.lineTo(points[i])
@@ -389,12 +386,12 @@ function cutEmbeddedPlateWithPartBottoms(c: Cuttleform, geo: Geometry, plate: So
     for (const points of partBottom(c.keys[i])) {
       if (!points.length) continue
 
-      const minX = Math.min(...points.map(point => point[0])) - EMBEDDED_PLATE_TOL
-      const maxX = Math.max(...points.map(point => point[0])) + EMBEDDED_PLATE_TOL
-      const minY = Math.min(...points.map(point => point[1])) - EMBEDDED_PLATE_TOL
-      const maxY = Math.max(...points.map(point => point[1])) + EMBEDDED_PLATE_TOL
-      const minZ = Math.min(...points.map(point => point[2])) - EMBEDDED_PLATE_TOL
-      const maxZ = EMBEDDED_PLATE_TOL
+      const minX = Math.min(...points.map(point => point[0])) - BOTTOM_PLATE_XY_CLEARANCE
+      const maxX = Math.max(...points.map(point => point[0])) + BOTTOM_PLATE_XY_CLEARANCE
+      const minY = Math.min(...points.map(point => point[1])) - BOTTOM_PLATE_XY_CLEARANCE
+      const maxY = Math.max(...points.map(point => point[1])) + BOTTOM_PLATE_XY_CLEARANCE
+      const minZ = Math.min(...points.map(point => point[2])) - EMBEDDED_PLATE_COMPONENT_Z_CLEARANCE
+      const maxZ = EMBEDDED_PLATE_COMPONENT_Z_CLEARANCE
 
       const worldPoints = [
         ...points,

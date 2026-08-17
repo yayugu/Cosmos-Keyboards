@@ -1,5 +1,8 @@
 import type { Cuttleform } from '$lib/worker/config'
 
+/** Per-side in-plane gap between an embedded plate and the case inner wall. */
+export const BOTTOM_PLATE_XY_CLEARANCE = 0.2 // mm
+
 /** 3D-printing assembly clearance between a plate and case-side components. */
 export const BOTTOM_PLATE_ASSEMBLY_CLEARANCE = 0.2 // mm
 

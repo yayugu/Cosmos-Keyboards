@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Cuttleform } from './config'
-import { roundedSideWallPoints, type WallCriticalPoints } from './geometry'
+import { insetClosedPath, roundedSideWallPoints, type WallCriticalPoints } from './geometry'
 import Trsf, { Vector } from './modeling/transformation'
 
 const worldZ = new Vector(0, 0, 1)
@@ -94,6 +94,25 @@ test('rounded and unrounded side points agree on how their shared edge joins', (
   for (let i = 0; i < output.length; i++) {
     expect(output[i].nRoundNext).toBe(output[(i + 1) % output.length].nRoundPrev)
   }
+})
+
+test('closed paths inset by the requested distance on every side', () => {
+  const output = insetClosedPath([[0, 0], [20, 0], [20, 10], [0, 10]], 0.4)
+  const xs = output.map(point => point[0])
+  const ys = output.map(point => point[1])
+
+  expect(Math.min(...xs)).toBeCloseTo(0.4)
+  expect(Math.max(...xs)).toBeCloseTo(19.6)
+  expect(Math.min(...ys)).toBeCloseTo(0.4)
+  expect(Math.max(...ys)).toBeCloseTo(9.6)
+})
+
+test('closed path inset resolves a concave thumb-like corner', () => {
+  const output = insetClosedPath([[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]], 0.4)
+
+  expect(output).toContainEqual([3.6, 3.6])
+  expect(output).toContainEqual([9.6, 3.6])
+  expect(output).toContainEqual([3.6, 9.6])
 })
 
 test('zero radius leaves wall points untouched', () => {

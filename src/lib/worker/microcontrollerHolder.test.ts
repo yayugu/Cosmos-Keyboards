@@ -1,9 +1,9 @@
 import defaultConfig from '$assets/cuttleform.json' assert { type: 'json' }
-import { BOTTOM_PLATE_ASSEMBLY_CLEARANCE } from '$lib/geometry/bottomPlate'
+import { BOTTOM_PLATE_ASSEMBLY_CLEARANCE, BOTTOM_PLATE_XY_CLEARANCE } from '$lib/geometry/bottomPlate'
 import { BOARD_HOLDER_ASSEMBLY_LIFT, BOARD_HOLDER_BOTTOM_CLEARANCE, BOARD_HOLDER_LOCAL_BOTTOM_OFFSET } from '$lib/geometry/microcontrollers'
 import { expect, test } from 'bun:test'
 import { cuttleConf, newGeometry } from './config'
-import { originForConnector, wallSurfacesInner } from './geometry'
+import { insetClosedPath, originForConnector, roundedSideWallPoints, wallSurfacesInner } from './geometry'
 import { makePlateMesh } from './model'
 
 test('raises the complete holder system while leaving its shared plate hole on the plate', () => {
@@ -61,4 +61,22 @@ test('moves an embedded plate inside the case and raises all case-side mounts ab
   const plateZ = Array.from(plate.vertices).filter((_, index) => index % 3 === 2)
   expect(Math.min(...plateZ)).toBeCloseTo(geo.bottomZ)
   expect(Math.max(...plateZ)).toBeCloseTo(geo.bottomZ + config.plateThickness)
+
+  const caseOutline = roundedSideWallPoints(config, geo.allWallCriticalPoints(), geo.worldZ)
+    .map(wall =>
+      [
+        wall.bi.origin().dot(geo.worldX),
+        wall.bi.origin().dot(geo.worldY),
+      ] as [number, number]
+    )
+  const expectedOutline = insetClosedPath(caseOutline, BOTTOM_PLATE_XY_CLEARANCE)
+  for (const point of expectedOutline) {
+    let closest = Infinity
+    for (let i = 0; i < plate.vertices.length; i += 3) {
+      const x = plate.vertices[i] * geo.worldX.x + plate.vertices[i + 1] * geo.worldX.y + plate.vertices[i + 2] * geo.worldX.z
+      const y = plate.vertices[i] * geo.worldY.x + plate.vertices[i + 1] * geo.worldY.y + plate.vertices[i + 2] * geo.worldY.z
+      closest = Math.min(closest, Math.hypot(point[0] - x, point[1] - y))
+    }
+    expect(closest).toBeLessThan(1e-4)
+  }
 })
